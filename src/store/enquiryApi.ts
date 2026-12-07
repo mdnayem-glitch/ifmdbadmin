@@ -1,6 +1,12 @@
 import { createApi } from '@reduxjs/toolkit/query/react'
 import { baseQueryWithAuth } from '@/store/baseQueryWithAuth'
 
+export interface IEnquiryMovie {
+  _id: string
+  title: string
+  posterUrl?: string
+}
+
 export interface IEnquiry {
   _id: string
   name: string
@@ -8,6 +14,9 @@ export interface IEnquiry {
   phone: string
   purpose: string
   message: string
+  movieId?: IEnquiryMovie | string | null
+  movieTitle?: string
+  vendorId?: string | null
   createdAt: string
   updatedAt: string
 }

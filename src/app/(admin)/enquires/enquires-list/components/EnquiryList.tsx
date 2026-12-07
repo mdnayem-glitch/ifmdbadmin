@@ -65,37 +65,51 @@ const EnquiryList = () => {
               <table className="table align-middle mb-0 table-hover table-centered table-bordered">
                 <thead className="bg-light-subtle">
                   <tr>
+                    <th style={{ textWrap: 'nowrap' }}>Film Trade Movie</th>
                     <th style={{ textWrap: 'nowrap' }}>Name</th>
                     <th style={{ textWrap: 'nowrap' }}>Email</th>
                     <th style={{ textWrap: 'nowrap' }}>Phone</th>
                     <th style={{ textWrap: 'nowrap' }}>Purpose</th>
                     <th style={{ textWrap: 'nowrap' }}>Message</th>
+                    <th style={{ textWrap: 'nowrap' }}>Date</th>
                     <th style={{ textWrap: 'nowrap' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {currentItems.length > 0 ? (
-                    currentItems.map((item: any) => (
-                      <tr key={item._id}>
-                        <td style={{ textWrap: 'nowrap' }}>{item.name}</td>
-                        <td style={{ textWrap: 'nowrap' }}>{item.email}</td>
-                        <td style={{ textWrap: 'nowrap' }}>{item.phone}</td>
-                        <td>{item.purpose}</td>
-                        <td>{item.message}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn btn-soft-danger btn-sm"
-                            disabled={isDeleteLoading}
-                            onClick={() => handleDelete(item._id)}>
-                            <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    currentItems.map((item: any) => {
+                      const movieName =
+                        (typeof item.movieId === 'object' && item.movieId?.title) ||
+                        item.movieTitle ||
+                        'General Enquiry'
+                      return (
+                        <tr key={item._id}>
+                          <td style={{ textWrap: 'nowrap' }}>
+                            <span className={`badge ${movieName !== 'General Enquiry' ? 'bg-info-subtle text-info' : 'bg-secondary-subtle text-secondary'}`}>
+                              {movieName}
+                            </span>
+                          </td>
+                          <td style={{ textWrap: 'nowrap' }}>{item.name}</td>
+                          <td style={{ textWrap: 'nowrap' }}>{item.email}</td>
+                          <td style={{ textWrap: 'nowrap' }}>{item.phone}</td>
+                          <td>{item.purpose}</td>
+                          <td>{item.message}</td>
+                          <td style={{ textWrap: 'nowrap' }}>{item.createdAt || '—'}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-soft-danger btn-sm"
+                              disabled={isDeleteLoading}
+                              onClick={() => handleDelete(item._id)}>
+                              <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })
                   ) : (
                     <tr>
-                      <td colSpan={6} className="text-center">
+                      <td colSpan={8} className="text-center">
                         No enquiries found
                       </td>
                     </tr>
