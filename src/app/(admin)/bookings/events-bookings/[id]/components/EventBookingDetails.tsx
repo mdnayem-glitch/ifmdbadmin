@@ -62,33 +62,54 @@ const EventBookingDetails = ({ id }: { id: string }) => {
               <CardTitle as="h5">Event Information</CardTitle>
             </CardHeader>
             <CardBody>
-              <div className="d-flex gap-3">
-                {booking.eventId?.posterImage && (
-                  <img 
-                    src={booking.eventId.posterImage} 
-                    alt={booking.eventId.title} 
-                    className="rounded"
-                    style={{ width: 120, height: 160, objectFit: 'cover' }}
-                  />
-                )}
-                <div>
-                  <h5 className="mb-2 text-primary">{booking.eventId?.title || 'N/A'}</h5>
-                  <p className="mb-1">
-                    <IconifyIcon icon="solar:calendar-broken" className="me-2 text-muted" />
-                    {booking.eventId?.startDate ? new Date(booking.eventId.startDate).toLocaleDateString('en-GB', {
-                      day: '2-digit', month: 'long', year: 'numeric'
-                    }) : 'N/A'} at {booking.eventId?.startTime || 'N/A'}
-                  </p>
-                  <p className="mb-1">
-                    <IconifyIcon icon="solar:map-point-broken" className="me-2 text-muted" />
-                    {booking.eventId?.location?.venueName}, {booking.eventId?.location?.city}
-                  </p>
-                  <p className="mb-0">
-                    <IconifyIcon icon="solar:ticket-broken" className="me-2 text-muted" />
-                    {booking.seatType} - {booking.quantity} Ticket(s)
-                  </p>
-                </div>
-              </div>
+              {(() => {
+                const liveEvent = booking.eventId && typeof booking.eventId === 'object' ? booking.eventId : null
+                const snapshot = booking.eventSnapshot || {}
+                const title = liveEvent?.title || booking.eventTitle || snapshot?.title || 'Deleted Event'
+                const poster = liveEvent?.posterImage || snapshot?.posterImage || ''
+                const startDate = liveEvent?.startDate || snapshot?.startDate || null
+                const startTime = liveEvent?.startTime || snapshot?.startTime || ''
+                const venueName = liveEvent?.location?.venueName || snapshot?.venueName || ''
+                const city = liveEvent?.location?.city || snapshot?.city || ''
+                const isDeleted = typeof booking.isEventDeleted === 'boolean' ? booking.isEventDeleted : !liveEvent
+                return (
+                  <div className="d-flex gap-3">
+                    {poster && (
+                      <img
+                        src={poster}
+                        alt={title}
+                        className="rounded"
+                        style={{ width: 120, height: 160, objectFit: 'cover' }}
+                      />
+                    )}
+                    <div>
+                      <h5 className="mb-2 text-primary d-flex align-items-center gap-2 flex-wrap">
+                        <span>{title}</span>
+                        {isDeleted && <Badge bg="secondary">Event Deleted</Badge>}
+                      </h5>
+                      <p className="mb-1">
+                        <IconifyIcon icon="solar:calendar-broken" className="me-2 text-muted" />
+                        {startDate
+                          ? new Date(startDate).toLocaleDateString('en-GB', {
+                              day: '2-digit',
+                              month: 'long',
+                              year: 'numeric',
+                            })
+                          : 'N/A'}{' '}
+                        at {startTime || 'N/A'}
+                      </p>
+                      <p className="mb-1">
+                        <IconifyIcon icon="solar:map-point-broken" className="me-2 text-muted" />
+                        {[venueName, city].filter(Boolean).join(', ') || 'N/A'}
+                      </p>
+                      <p className="mb-0">
+                        <IconifyIcon icon="solar:ticket-broken" className="me-2 text-muted" />
+                        {booking.seatType} - {booking.quantity} Ticket(s)
+                      </p>
+                    </div>
+                  </div>
+                )
+              })()}
             </CardBody>
           </Card>
 

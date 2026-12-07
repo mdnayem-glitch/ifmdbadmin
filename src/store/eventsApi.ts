@@ -193,6 +193,8 @@ export const eventsApi = createApi({
       limit?: number; 
       userId?: string;
       eventId?: string;
+      vendorId?: string;
+      search?: string;
       paymentStatus?: string;
       bookingStatus?: string;
       startDate?: string;
@@ -208,6 +210,8 @@ export const eventsApi = createApi({
           if (params.limit) queryParams.append('limit', String(params.limit))
           if (params.userId) queryParams.append('userId', params.userId)
           if (params.eventId) queryParams.append('eventId', params.eventId)
+          if (params.vendorId) queryParams.append('vendorId', params.vendorId)
+          if (params.search) queryParams.append('search', params.search)
           if (params.paymentStatus) queryParams.append('paymentStatus', params.paymentStatus)
           if (params.bookingStatus) queryParams.append('bookingStatus', params.bookingStatus)
           if (params.startDate) queryParams.append('startDate', params.startDate)
@@ -260,9 +264,24 @@ export interface ICustomerDetails {
   phone: string
 }
 
+export interface IEventSnapshot {
+  title?: string
+  posterImage?: string
+  startDate?: string | null
+  endDate?: string | null
+  startTime?: string
+  venueName?: string
+  city?: string
+  address?: string
+}
+
 export interface IEventBooking {
   _id: string
-  eventId: IEvents | string
+  eventId: IEvents | string | null
+  vendorId?: string | null
+  eventTitle?: string
+  eventSnapshot?: IEventSnapshot
+  isEventDeleted?: boolean
   userId: { _id: string; name: string; email: string; phone?: string } | string
   bookingReference: string
   quantity: number
@@ -283,7 +302,7 @@ export interface IEventBooking {
   discountAmount: number
   finalAmount: number
   paymentStatus: 'pending' | 'completed' | 'failed' | 'refunded'
-  bookingStatus: 'confirmed' | 'cancelled' | 'expired'
+  bookingStatus: 'pending' | 'confirmed' | 'cancelled' | 'expired'
   paymentMethod: string
   transactionId: string
   bookedAt: string
