@@ -1,61 +1,77 @@
 'use client'
 
-import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import Image from 'next/image'
 import Link from 'next/link'
 import React, { useState } from 'react'
-import { Card, CardFooter, CardHeader, CardTitle, Col, Row, Toast, ToastContainer } from 'react-bootstrap'
-import { useDeleteHomeBannerMutation, useGetHomeBannerQuery, IHomeBanner, BANNER_TYPE_LABELS, BannerType } from '@/store/homeBannerApi'
+import { Button, Card, CardBody, CardFooter, CardHeader, CardTitle, Col, Modal, Row, Spinner, Toast, ToastContainer } from 'react-bootstrap'
+import IconifyIcon from '@/components/wrappers/IconifyIcon'
+import { useDeleteHomeBannerMutation, useGetHomeBannerQuery, BANNER_TYPE_LABELS, IHomeBanner } from '@/store/homeBannerApi'
+
+const PER_PAGE = 5
 
 const HomeBanner = () => {
   const [currentPage, setCurrentPage] = useState(1)
-  const [searchTerm, setSearchTerm] = useState('')
-  // ✅ Toast state
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
-  const [showToast, setShowToast] = useState(false)
+  const [search, setSearch] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deleteIds, setDeleteIds] = useState<string[]>([])
+  const [showModal, setShowModal] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [toast, setToast] = useState({ show: false, msg: '', bg: 'success' })
 
-  const { data: bannerData = [], isLoading, isError } = useGetHomeBannerQuery()
-  const [deleteHomeBanner, { isLoading: isDeleteLoading }] = useDeleteHomeBannerMutation()
+  const { data = [], isLoading, isError } = useGetHomeBannerQuery()
+  const [deleteBanner] = useDeleteHomeBannerMutation()
 
-  console.log(bannerData)
-  if (isLoading) return <p>Loading...</p>
-  if (isError) return <p>Error loading banners...</p>
+  if (isLoading)
+    return (
+      <div className="text-center py-5">
+        <Spinner animation="border" />
+      </div>
+    )
+  if (isError) return <p className="text-danger">Error loading banners...</p>
 
-  // ✅ Toast trigger
-  const showMessage = (msg: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
+  const filtered = data.filter((b) => (b.movieName ?? '').toLowerCase().includes(search.toLowerCase()))
+  const totalPages = Math.ceil(filtered.length / PER_PAGE) || 1
+  const page = Math.min(currentPage, totalPages)
+  const items = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+
+  // Selection
+  const pageIds = items.map((b) => b._id)
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
+  const somePageSelected = pageIds.some((id) => selectedIds.includes(id))
+
+  const toggleOne = (id: string) => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+
+  const togglePage = () =>
+    setSelectedIds((prev) => (allPageSelected ? prev.filter((id) => !pageIds.includes(id)) : Array.from(new Set([...prev, ...pageIds]))))
+
+  // Delete
+  const openDeleteModal = (ids: string[]) => {
+    setDeleteIds(ids)
+    setShowModal(true)
   }
 
-  // ✅ Delete handler
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this banner?')) return
-    try {
-      await deleteHomeBanner(id).unwrap()
-      showMessage('Banner deleted successfully!', 'success')
-    } catch (error: any) {
-      console.error('Delete failed:', error)
-      showMessage(error?.data?.message || 'Failed to delete Banner', 'error')
-    }
+  const closeDeleteModal = () => {
+    if (!isDeleting) setShowModal(false)
   }
 
-  // ✅ Filter banners by title
-  const filteredEvents = bannerData.filter((banner: IHomeBanner) => banner.title?.toLowerCase().includes(searchTerm.toLowerCase()))
+  const confirmDelete = async () => {
+    setIsDeleting(true)
+    const results = await Promise.allSettled(deleteIds.map((id) => deleteBanner(id).unwrap()))
+    const deleted = deleteIds.filter((_, i) => results[i].status === 'fulfilled')
+    const failed = deleteIds.length - deleted.length
 
-  // ✅ Pagination
-  const itemsPerPage = 5
-  const totalPages = Math.ceil(filteredEvents.length / itemsPerPage) || 1
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const currentItems = filteredEvents.slice(startIndex, startIndex + itemsPerPage)
-
-  // ✅ Page change handler
-  const handlePageChange = (page: number) => {
-    if (page >= 1 && page <= totalPages) {
-      setCurrentPage(page)
-    }
+    // Failed ones stay selected so they can be retried
+    setSelectedIds((prev) => prev.filter((id) => !deleted.includes(id)))
+    setIsDeleting(false)
+    setShowModal(false)
+    setToast({
+      show: true,
+      msg: failed ? `${deleted.length} deleted, ${failed} failed` : `${deleted.length} banner(s) deleted successfully!`,
+      bg: failed ? 'danger' : 'success',
+    })
   }
+
+  const singleName = deleteIds.length === 1 ? data.find((b: IHomeBanner) => b._id === deleteIds[0])?.movieName || 'this banner' : ''
 
   return (
     <>
@@ -66,151 +82,195 @@ const HomeBanner = () => {
               <CardTitle as="h4" className="mb-0">
                 Home Banners
               </CardTitle>
-
-              {/* 🔍 Search */}
-              <div className="d-flex align-items-center gap-2 ms-auto">
-                <input
-                  type="text"
-                  placeholder="Search..."
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value)
-                    setCurrentPage(1) // reset to page 1 when searching
-                  }}
-                  className="form-control form-control-sm"
-                  style={{ maxWidth: 200 }}
-                />
-              </div>
-
               <Link href="/home-banner/home-banner-add" className="btn btn-sm btn-success">
                 + Add Banner
               </Link>
             </CardHeader>
 
-            <div className="table-responsive">
-              <table className="table align-middle mb-0 table-hover table-centered table-bordered">
-                <thead className="bg-light-subtle">
-                  <tr>
-                    <th style={{ width: 20 }}>
-                      <div className="form-check">
-                        <input type="checkbox" className="form-check-input" />
-                      </div>
-                    </th>
-                    <th>Banner</th>
-                    <th>Title</th>
-                    <th>Page</th>
-                    <th>Platform</th>
-                    <th>Order</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {currentItems.map((banner: IHomeBanner) => (
-                    <tr key={banner._id}>
-                      <td>
-                        <div className="form-check">
-                          <input type="checkbox" className="form-check-input" id={`check-${banner._id}`} />
-                        </div>
-                      </td>
-                      <td>
-                        <div className="d-flex align-items-center gap-2">
-                          <div className="rounded bg-light avatar-md d-flex align-items-center justify-content-center">
-                            <Image
-                              src={banner.image}
-                              alt="banner"
-                              width={80}
-                              height={40}
-                              className="rounded"
-                              style={{ objectFit: 'cover', width: '100%', height: '100%' }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-                      <td>{banner.title}</td>
-                      <td>
-                        <span className="badge bg-primary">
-                          {BANNER_TYPE_LABELS[banner.bannerType as BannerType] ?? banner.bannerType}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`badge ${
-                          banner.platform === 'web' ? 'bg-info' :
-                          banner.platform === 'mobile' ? 'bg-warning text-dark' :
-                          'bg-secondary'
-                        }`}>
-                          {banner.platform === 'web' ? 'Web' : banner.platform === 'mobile' ? 'Mobile' : 'Both'}
-                        </span>
-                      </td>
-                      <td>{banner.order}</td>
-                      <td>
-                        <span className={`badge ${banner.isActive === true ? 'bg-success' : 'bg-danger'}`}>
-                          {banner.isActive === true ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
+            <CardBody>
+              {/* Toolbar */}
+              <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                {selectedIds.length > 0 && (
+                  <>
+                    <span className="fw-semibold">{selectedIds.length} selected</span>
+                    <Button size="sm" variant="danger" onClick={() => openDeleteModal(selectedIds)}>
+                      <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle me-1" />
+                      Delete Selected
+                    </Button>
+                    {selectedIds.length < filtered.length && (
+                      <Button size="sm" variant="link" onClick={() => setSelectedIds(filtered.map((b) => b._id))}>
+                        Select all {filtered.length}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="light" onClick={() => setSelectedIds([])}>
+                      Clear
+                    </Button>
+                  </>
+                )}
+                <input
+                  className="form-control form-control-sm ms-auto"
+                  style={{ maxWidth: 220 }}
+                  placeholder="Search movie..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value)
+                    setCurrentPage(1)
+                    setSelectedIds([]) // avoids deleting rows hidden by the search
+                  }}
+                />
+              </div>
 
-                      <td>
-                        <div className="d-flex gap-2">
-                          <Link href={`/home-banner/home-banner-edit/${banner._id}`} className="btn btn-soft-info btn-sm">
-                            <IconifyIcon icon="solar:pen-2-broken" className="align-middle fs-18" />
-                          </Link>
-                          <button
-                            type="button"
-                            className="btn btn-soft-danger btn-sm"
-                            onClick={() => handleDelete(banner._id)}
-                            disabled={isDeleteLoading}>
-                            <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-
-                  {currentItems.length === 0 && (
+              {/* Table */}
+              <div className="table-responsive">
+                <table className="table align-middle mb-0 table-hover table-bordered">
+                  <thead className="bg-light-subtle">
                     <tr>
-                      <td colSpan={10} className="text-center">
-                        No Banner found
-                      </td>
+                      <th style={{ width: 40 }}>
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          aria-label="Select all on this page"
+                          checked={allPageSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = somePageSelected && !allPageSelected
+                          }}
+                          onChange={togglePage}
+                        />
+                      </th>
+                      {['Banner', 'Name Image', 'Movie', 'Details', 'Page', 'Platform', 'Order', 'Status', 'Action'].map((h) => (
+                        <th key={h}>{h}</th>
+                      ))}
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {items.map((b) => (
+                      <tr key={b._id} className={selectedIds.includes(b._id) ? 'table-active' : ''}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            aria-label={`Select ${b.movieName}`}
+                            checked={selectedIds.includes(b._id)}
+                            onChange={() => toggleOne(b._id)}
+                          />
+                        </td>
+                        <td>
+                          {b.MovieBanner && (
+                            <Image
+                              src={b.MovieBanner}
+                              alt={b.movieName || 'banner'}
+                              width={100}
+                              height={50}
+                              unoptimized
+                              className="rounded"
+                              style={{ objectFit: 'cover' }}
+                            />
+                          )}
+                        </td>
+                        <td>
+                          {b.movieNameImg && (
+                            <Image src={b.movieNameImg} alt="" width={80} height={40} unoptimized style={{ objectFit: 'contain' }} />
+                          )}
+                        </td>
+                        <td>
+                          <div className="fw-semibold">{b.movieName}</div>
+                          <small className="text-muted">{b.tags}</small>
+                        </td>
+                        <td>
+                          <small>{[b.releaseYr, b.duration, b.Language, b.certidied].filter(Boolean).join(' • ')}</small>
+                        </td>
+                        <td>
+                          <span className="badge bg-primary">{BANNER_TYPE_LABELS[b.bannerType] ?? b.bannerType}</span>
+                        </td>
+                        <td className="text-capitalize">{b.platform}</td>
+                        <td>{b.order}</td>
+                        <td>
+                          <span className={`badge ${b.isActive ? 'bg-success' : 'bg-danger'}`}>{b.isActive ? 'Active' : 'Inactive'}</span>
+                        </td>
+                        <td>
+                          <div className="d-flex gap-2">
+                            <Link href={`/home-banner/home-banner-edit/${b._id}`} className="btn btn-soft-info btn-sm">
+                              <IconifyIcon icon="solar:pen-2-broken" className="align-middle fs-18" />
+                            </Link>
+                            <button
+                              type="button"
+                              className="btn btn-soft-danger btn-sm"
+                              aria-label="Delete banner"
+                              onClick={() => openDeleteModal([b._id])}>
+                              <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {items.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="text-center">
+                          No Banner found
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardBody>
 
-            {/* ✅ Pagination */}
             <CardFooter className="border-top">
-              <nav>
-                <ul className="pagination justify-content-end mb-0">
-                  <li className={`page-item ${currentPage === 1 ? 'disabled' : ''}`}>
-                    <button className="page-link" onClick={() => handlePageChange(currentPage - 1)}>
-                      Previous
+              <ul className="pagination justify-content-end mb-0">
+                <li className={`page-item ${page === 1 ? 'disabled' : ''}`}>
+                  <button className="page-link" onClick={() => setCurrentPage(page - 1)}>
+                    Previous
+                  </button>
+                </li>
+                {Array.from({ length: totalPages }, (_, i) => (
+                  <li key={i} className={`page-item ${page === i + 1 ? 'active' : ''}`}>
+                    <button className="page-link" onClick={() => setCurrentPage(i + 1)}>
+                      {i + 1}
                     </button>
                   </li>
-
-                  {Array.from({ length: totalPages }, (_, index) => (
-                    <li key={index + 1} className={`page-item ${currentPage === index + 1 ? 'active' : ''}`}>
-                      <button className="page-link" onClick={() => handlePageChange(index + 1)}>
-                        {index + 1}
-                      </button>
-                    </li>
-                  ))}
-
-                  <li className={`page-item ${currentPage === totalPages ? 'disabled' : ''}`}>
-                    <button className="page-link" onClick={() => handlePageChange(currentPage + 1)}>
-                      Next
-                    </button>
-                  </li>
-                </ul>
-              </nav>
+                ))}
+                <li className={`page-item ${page === totalPages ? 'disabled' : ''}`}>
+                  <button className="page-link" onClick={() => setCurrentPage(page + 1)}>
+                    Next
+                  </button>
+                </li>
+              </ul>
             </CardFooter>
           </Card>
         </Col>
       </Row>
 
-      {/* ✅ Toast Notification */}
-      <ToastContainer position="top-end" className="p-3">
-        <Toast onClose={() => setShowToast(false)} show={showToast} delay={3000} autohide bg={toastVariant === 'success' ? 'success' : 'danger'}>
-          <Toast.Body className="text-white">{toastMessage}</Toast.Body>
+      {/* Delete modal (single and bulk) */}
+      <Modal show={showModal} onHide={closeDeleteModal} centered>
+        <Modal.Header closeButton>
+          <Modal.Title as="h5">{deleteIds.length > 1 ? 'Delete Banners' : 'Delete Banner'}</Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="text-center">
+          <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="text-danger mb-3" style={{ fontSize: 48 }} />
+          <p className="mb-0">
+            Are you sure you want to delete <strong>{deleteIds.length > 1 ? `${deleteIds.length} banners` : singleName}</strong>?
+          </p>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="light" onClick={closeDeleteModal} disabled={isDeleting}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={confirmDelete} disabled={isDeleting}>
+            {isDeleting ? (
+              <>
+                <Spinner size="sm" className="me-1" /> Deleting...
+              </>
+            ) : (
+              'Delete'
+            )}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      {/* Toast */}
+      <ToastContainer position="top-end" className="p-3 position-fixed" style={{ zIndex: 9999 }}>
+        <Toast show={toast.show} onClose={() => setToast((t) => ({ ...t, show: false }))} delay={3000} autohide bg={toast.bg}>
+          <Toast.Body className="text-white">{toast.msg}</Toast.Body>
         </Toast>
       </ToastContainer>
     </>

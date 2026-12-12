@@ -2,42 +2,13 @@
 
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import Link from 'next/link'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useState } from 'react'
 import { Badge, Card, CardFooter, CardHeader, CardTitle, Col, Modal, Row, Spinner, Toast, ToastContainer } from 'react-bootstrap'
 import { useGetEventBookingsQuery, useDeleteEventBookingMutation, useCancelEventBookingMutation } from '@/store/eventsApi'
-import { useAppSelector } from '@/hooks/useAppDispatch'
-
-const getEventDisplay = (booking: any) => {
-  const liveEvent = booking?.eventId && typeof booking.eventId === 'object' ? booking.eventId : null
-  const snapshot = booking?.eventSnapshot || {}
-  const title = liveEvent?.title || booking?.eventTitle || snapshot?.title || 'Deleted Event'
-  const posterImage = liveEvent?.posterImage || snapshot?.posterImage || ''
-  const startDate = liveEvent?.startDate || snapshot?.startDate || null
-  const isDeleted = typeof booking?.isEventDeleted === 'boolean' ? booking.isEventDeleted : !liveEvent
-  return { title, posterImage, startDate, isDeleted }
-}
-
-const getPaginationItems = (current: number, totalPages: number): (number | 'ellipsis-left' | 'ellipsis-right')[] => {
-  if (totalPages <= 7) {
-    return Array.from({ length: totalPages }, (_, i) => i + 1)
-  }
-  const items: (number | 'ellipsis-left' | 'ellipsis-right')[] = [1]
-  const start = Math.max(2, current - 1)
-  const end = Math.min(totalPages - 1, current + 1)
-  if (start > 2) items.push('ellipsis-left')
-  for (let p = start; p <= end; p++) items.push(p)
-  if (end < totalPages - 1) items.push('ellipsis-right')
-  items.push(totalPages)
-  return items
-}
 
 const EventsTicketBookings = () => {
-  const user = useAppSelector((state) => state.auth.user)
-  const isVendor = user?.role === 'vendor'
-
   const [currentPage, setCurrentPage] = useState(1)
   const [searchTerm, setSearchTerm] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [bookingFilter, setBookingFilter] = useState('')
   const [showDeleteModal, setShowDeleteModal] = useState(false)
@@ -48,23 +19,10 @@ const EventsTicketBookings = () => {
   const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
   const [showToast, setShowToast] = useState(false)
 
-  // Debounce search and reset page to 1 when filters/search change
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchTerm.trim())
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [searchTerm])
-
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [debouncedSearch, paymentFilter, bookingFilter])
-
-  // Fetch bookings with filters (backend scopes vendor to own events; admin sees all)
+  // Fetch bookings with filters
   const { data, isLoading, isError, refetch } = useGetEventBookingsQuery({
     page: currentPage,
     limit: 10,
-    search: debouncedSearch || undefined,
     paymentStatus: paymentFilter || undefined,
     bookingStatus: bookingFilter || undefined,
     sortBy: 'bookedAt',
@@ -75,39 +33,24 @@ const EventsTicketBookings = () => {
   const [cancelBooking, { isLoading: isCancelling }] = useCancelEventBookingMutation()
 
   const bookings = data?.bookings || []
-  const meta = data?.meta || { page: 1, limit: 10, total: 0, totalPages: 0 }
-  const totalCount = Number(meta.total || 0)
-  const limitCount = Math.max(1, Number(meta.limit || 10))
-  const totalPages = Math.max(1, Number(meta.totalPages || Math.ceil(totalCount / limitCount) || 1))
-  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages)
+  const meta = data?.meta || { page: 1, limit: 10, total: 0, totalPages: 1 }
 
-  useEffect(() => {
-    if (!isLoading && currentPage > totalPages) {
-      setCurrentPage(totalPages)
-    }
-  }, [isLoading, currentPage, totalPages])
-
-  // Also keep instant client filter in case search input changes while debounce settles
-  const filteredBookings = useMemo(() => {
-    if (!searchTerm.trim() || searchTerm.trim() === debouncedSearch) return bookings
-    const searchLower = searchTerm.trim().toLowerCase()
-    return bookings.filter((booking: any) => {
-      const { title } = getEventDisplay(booking)
-      const customerName = booking.customerDetails?.name || ''
-      const bookingRef = booking.bookingReference || ''
-      return (
-        title.toLowerCase().includes(searchLower) ||
-        customerName.toLowerCase().includes(searchLower) ||
-        bookingRef.toLowerCase().includes(searchLower)
-      )
-    })
-  }, [bookings, searchTerm, debouncedSearch])
-
-  const pageItems = useMemo(() => getPaginationItems(safeCurrentPage, totalPages), [safeCurrentPage, totalPages])
+  // Filter bookings by search term
+  const filteredBookings = bookings.filter((booking: any) => {
+    const eventTitle = booking.eventId?.title || ''
+    const customerName = booking.customerDetails?.name || ''
+    const bookingRef = booking.bookingReference || ''
+    const searchLower = searchTerm.toLowerCase()
+    return (
+      eventTitle.toLowerCase().includes(searchLower) ||
+      customerName.toLowerCase().includes(searchLower) ||
+      bookingRef.toLowerCase().includes(searchLower)
+    )
+  })
 
   // Page change handler
   const handlePageChange = (page: number) => {
-    if (page >= 1 && page <= totalPages && page !== currentPage) {
+    if (page >= 1 && page <= meta.totalPages) {
       setCurrentPage(page)
     }
   }
@@ -263,42 +206,30 @@ const EventsTicketBookings = () => {
                         <span className="fw-medium text-primary">{booking.bookingReference}</span>
                       </td>
                       <td>
-                        {(() => {
-                          const { title, posterImage, startDate, isDeleted } = getEventDisplay(booking)
-                          return (
-                            <div className="d-flex align-items-center gap-2">
-                              {posterImage && (
-                                <img
-                                  src={posterImage}
-                                  alt={title}
-                                  width={40}
-                                  height={40}
-                                  className="rounded"
-                                  style={{ objectFit: 'cover' }}
-                                />
-                              )}
-                              <div>
-                                <p className="mb-0 fw-medium d-flex align-items-center gap-1 flex-wrap">
-                                  <span>{title}</span>
-                                  {isDeleted && (
-                                    <Badge bg="secondary" style={{ fontSize: '0.65rem' }}>
-                                      Deleted
-                                    </Badge>
-                                  )}
-                                </p>
-                                <small className="text-muted">
-                                  {startDate
-                                    ? new Date(startDate).toLocaleDateString('en-GB', {
-                                        day: '2-digit',
-                                        month: 'short',
-                                        year: 'numeric',
-                                      })
-                                    : ''}
-                                </small>
-                              </div>
-                            </div>
-                          )
-                        })()}
+                        <div className="d-flex align-items-center gap-2">
+                          {booking.eventId?.posterImage && (
+                            <img
+                              src={booking.eventId.posterImage}
+                              alt={booking.eventId?.title || 'Event'}
+                              width={40}
+                              height={40}
+                              className="rounded"
+                              style={{ objectFit: 'cover' }}
+                            />
+                          )}
+                          <div>
+                            <p className="mb-0 fw-medium">{booking.eventId?.title || 'N/A'}</p>
+                            <small className="text-muted">
+                              {booking.eventId?.startDate
+                                ? new Date(booking.eventId.startDate).toLocaleDateString('en-GB', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : ''}
+                            </small>
+                          </div>
+                        </div>
                       </td>
                       <td>
                         <div>
@@ -370,47 +301,31 @@ const EventsTicketBookings = () => {
 
             {/* Pagination */}
             <CardFooter className="border-top">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div className="d-flex justify-content-between align-items-center">
                 <small className="text-muted">
-                  {totalCount === 0
-                    ? `Showing 0 of 0 bookings${isVendor ? ' (your events)' : ''}`
-                    : `Showing ${(safeCurrentPage - 1) * limitCount + 1}–${Math.min(
-                        (safeCurrentPage - 1) * limitCount + filteredBookings.length,
-                        totalCount
-                      )} of ${totalCount} bookings`}
+                  Showing {filteredBookings.length} of {meta.total} bookings
                 </small>
                 <nav aria-label="Page navigation">
                   <ul className="pagination justify-content-end mb-0">
-                    <li className={`page-item ${safeCurrentPage <= 1 ? 'disabled' : ''}`}>
-                      <button
-                        className="page-link"
-                        disabled={safeCurrentPage <= 1}
-                        onClick={() => handlePageChange(safeCurrentPage - 1)}
-                      >
+                    <li className={`page-item ${currentPage === 1 ? 'disabled' : ''}`}>
+                      <button className="page-link" onClick={() => handlePageChange(currentPage - 1)}>
                         Previous
                       </button>
                     </li>
 
-                    {pageItems.map((item) =>
-                      typeof item === 'number' ? (
-                        <li key={item} className={`page-item ${safeCurrentPage === item ? 'active' : ''}`}>
-                          <button className="page-link" onClick={() => handlePageChange(item)}>
-                            {item}
+                    {Array.from({ length: Math.min(meta.totalPages, 5) }, (_, index) => {
+                      const pageNum = index + 1
+                      return (
+                        <li key={pageNum} className={`page-item ${currentPage === pageNum ? 'active' : ''}`}>
+                          <button className="page-link" onClick={() => handlePageChange(pageNum)}>
+                            {pageNum}
                           </button>
                         </li>
-                      ) : (
-                        <li key={item} className="page-item disabled">
-                          <span className="page-link">...</span>
-                        </li>
                       )
-                    )}
+                    })}
 
-                    <li className={`page-item ${safeCurrentPage >= totalPages ? 'disabled' : ''}`}>
-                      <button
-                        className="page-link"
-                        disabled={safeCurrentPage >= totalPages}
-                        onClick={() => handlePageChange(safeCurrentPage + 1)}
-                      >
+                    <li className={`page-item ${currentPage === meta.totalPages ? 'disabled' : ''}`}>
+                      <button className="page-link" onClick={() => handlePageChange(currentPage + 1)}>
                         Next
                       </button>
                     </li>

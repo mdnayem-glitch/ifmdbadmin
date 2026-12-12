@@ -65,6 +65,18 @@ export interface IChannel {
   updatedAt: string
 }
 
+// Home page / listing reference (populated object returned by API)
+// Extra fields from SectionDivider / SectionTitle / PopularGeners / PopularLanguages
+// are allowed through the index signature.
+export interface IRef {
+  _id: string
+  name?: string
+  title?: string
+  [key: string]: any
+}
+
+export type ISectionType = 'vertical' | 'horizontal'
+
 export interface IWatchVideo {
   _id: string
   title: string
@@ -76,6 +88,17 @@ export interface IWatchVideo {
   genres: string[]
   languages: string[]
   tags: string[]
+
+  // Home page / listing references
+  // Reads return populated objects; writes send string ids.
+  homeSection?: IRef | string | null // -> SectionDivider
+  homeSectionTitle?: IRef | string | null // -> SectionTitle
+  PopularGenres?: (IRef | string)[] // -> PopularGeners (multi-select)
+  PopularLanguages?: (IRef | string)[] // -> PopularLanguages (multi-select)
+  sectionType?: ISectionType // vertical | horizontal card in the section
+  order?: number // position inside the section (lower comes first)
+  homeBanner?: boolean
+
   videoUrl: string
   trailerUrl: string
   seasons: ISeason[]
@@ -140,7 +163,7 @@ export const watchVideosApi = createApi({
   tagTypes: ['WatchVideos', 'Channels', 'WatchVideoCategories', 'VideoPurchases'],
   endpoints: (builder) => ({
     // ==================== CHANNELS ====================
-    
+
     getChannels: builder.query<{ data: IChannel[]; meta: any }, any>({
       query: (params) => {
         const queryParams = new URLSearchParams()
@@ -151,7 +174,7 @@ export const watchVideosApi = createApi({
       },
       transformResponse: (response: ApiResponse<IChannel[]>) => ({
         data: Array.isArray(response.data) ? response.data : [response.data],
-        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 }
+        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 },
       }),
       providesTags: ['Channels'],
     }),
@@ -191,11 +214,10 @@ export const watchVideosApi = createApi({
     }),
 
     // ==================== CATEGORIES ====================
-    
+
     getWatchVideoCategories: builder.query<IWatchVideoCategory[], void>({
       query: () => '/watch-videos/categories',
-      transformResponse: (response: ApiResponse<IWatchVideoCategory[]>) => 
-        Array.isArray(response.data) ? response.data : [response.data],
+      transformResponse: (response: ApiResponse<IWatchVideoCategory[]>) => (Array.isArray(response.data) ? response.data : [response.data]),
       providesTags: ['WatchVideoCategories'],
     }),
 
@@ -228,7 +250,7 @@ export const watchVideosApi = createApi({
     }),
 
     // ==================== WATCH VIDEOS ====================
-    
+
     getWatchVideos: builder.query<{ data: IWatchVideo[]; meta: any }, any>({
       query: (params) => {
         const queryParams = new URLSearchParams()
@@ -240,11 +262,24 @@ export const watchVideosApi = createApi({
         if (params?.category) queryParams.append('category', params.category)
         if (params?.channelId) queryParams.append('channelId', params.channelId)
         if (params?.uploadedBy) queryParams.append('uploadedBy', params.uploadedBy)
+        if (params?.isFree !== undefined) queryParams.append('isFree', String(params.isFree))
+        if (params?.isFeatured !== undefined) queryParams.append('isFeatured', String(params.isFeatured))
+        if (params?.sortBy) queryParams.append('sortBy', params.sortBy)
+        if (params?.sortOrder) queryParams.append('sortOrder', params.sortOrder)
+
+        // Home page / listing filters
+        if (params?.homeSection) queryParams.append('homeSection', params.homeSection)
+        if (params?.homeSectionTitle) queryParams.append('homeSectionTitle', params.homeSectionTitle)
+        if (params?.popularGenre) queryParams.append('popularGenre', params.popularGenre)
+        if (params?.popularLanguage) queryParams.append('popularLanguage', params.popularLanguage)
+        if (params?.sectionType) queryParams.append('sectionType', params.sectionType)
+        if (params?.homeBanner !== undefined) queryParams.append('homeBanner', String(params.homeBanner))
+
         return `/watch-videos?${queryParams.toString()}`
       },
       transformResponse: (response: ApiResponse<IWatchVideo[]>) => ({
         data: Array.isArray(response.data) ? response.data : [response.data],
-        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 }
+        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 },
       }),
       providesTags: ['WatchVideos'],
     }),
@@ -306,7 +341,7 @@ export const watchVideosApi = createApi({
     }),
 
     // ==================== PURCHASES ====================
-    
+
     getVideoPurchases: builder.query<{ data: any[]; meta: any }, any>({
       query: (params) => {
         const queryParams = new URLSearchParams()
@@ -319,7 +354,7 @@ export const watchVideosApi = createApi({
       },
       transformResponse: (response: any) => ({
         data: Array.isArray(response.data) ? response.data : [response.data],
-        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 }
+        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 },
       }),
       providesTags: ['VideoPurchases'],
     }),
@@ -333,13 +368,13 @@ export const {
   useCreateChannelMutation,
   useUpdateChannelMutation,
   useDeleteChannelMutation,
-  
+
   // Categories
   useGetWatchVideoCategoriesQuery,
   useCreateWatchVideoCategoryMutation,
   useUpdateWatchVideoCategoryMutation,
   useDeleteWatchVideoCategoryMutation,
-  
+
   // Watch Videos
   useGetWatchVideosQuery,
   useGetWatchVideoByIdQuery,
@@ -348,7 +383,7 @@ export const {
   useDeleteWatchVideoMutation,
   useAddSeasonMutation,
   useAddEpisodeMutation,
-  
+
   // Purchases
   useGetVideoPurchasesQuery,
 } = watchVideosApi

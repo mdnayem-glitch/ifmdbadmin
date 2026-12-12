@@ -77,7 +77,18 @@ export const MENU_ITEMS: MenuItemType[] = [
     allowedRoles: ['admin'],
   },
 
-
+  {
+    key: 'popularLanguages',
+    label: 'Popular Languages',
+    icon: 'solar:document-text-bold-duotone',
+    url: '/popular-languages',
+  },
+  {
+    key: 'popularGeners',
+    label: 'Popular Geners',
+    icon: 'solar:document-text-bold-duotone',
+    url: '/popular-geners',
+  },
 
   // ============ MOVIES (Admin + Film Trade/Movie Watch Vendors) ============
   {
@@ -196,7 +207,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     ],
   },
 
-    // ============ BOOKINGS (Role + Service based) ============
+  // ============ BOOKINGS (Role + Service based) ============
   {
     key: 'bookings',
     icon: 'bx:list-check',
@@ -221,7 +232,6 @@ export const MENU_ITEMS: MenuItemType[] = [
     ],
   },
 
-  
   // ============ WATCH VIDEOS (Admin + Movie Watch Vendors) ============
   {
     key: 'watch-videos',
@@ -528,6 +538,13 @@ export const MENU_ITEMS: MenuItemType[] = [
     url: '/enquires/enquires-list',
     parentKey: 'enquires',
   },
+  {
+    key: 'feedback',
+    label: 'Feedback',
+    icon: 'solar:document-text-bold-duotone',
+    url: '/feedback',
+    parentKey: 'enquires',
+  },
 
   // ============ SUPPORT (Admin Only) ============
   {
@@ -605,7 +622,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'settings-title',
     label: 'Settings',
     isTitle: true,
-      allowedRoles: ['admin'],
+    allowedRoles: ['admin'],
   },
   {
     key: 'settings',
@@ -613,6 +630,6 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'solar:settings-bold-duotone',
     url: '/settings',
     parentKey: 'settings-title',
-      allowedRoles: ['admin'],
+    allowedRoles: ['admin'],
   },
 ]

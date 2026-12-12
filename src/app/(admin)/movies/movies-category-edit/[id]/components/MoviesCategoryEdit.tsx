@@ -16,6 +16,9 @@ const MoviesCategoryEdit: React.FC<Props> = ({ id }) => {
   const [updateCategory, { isLoading: isUpdating }] = useUpdateMovieCategoryMutation()
 
   const [title, setTitle] = useState('')
+  const [categoryImg, setCategoryImg] = useState('')
+  const [imageFile, setImageFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState('')
   const [status, setStatus] = useState<'active' | 'inactive' | ''>('')
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
@@ -25,14 +28,32 @@ const MoviesCategoryEdit: React.FC<Props> = ({ id }) => {
   useEffect(() => {
     if (data) {
       setTitle(data.title || '')
+      setCategoryImg(data.categoryImg || '')
       setStatus((data.status as any) || '')
     }
   }, [data])
 
+  useEffect(() => {
+    if (!imageFile) {
+      setPreview('')
+      return
+    }
+    const url = URL.createObjectURL(imageFile)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [imageFile])
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await updateCategory({ id, data: { title: title.trim(), status: status?.toLowerCase() } }).unwrap()
+      if (imageFile && imageFile.size > 2 * 1024 * 1024) {
+        throw { data: { message: 'Image must be 2 MB or smaller' } }
+      }
+      const formData = new FormData()
+      formData.append('title', title.trim())
+      formData.append('status', status.toLowerCase())
+      if (imageFile) formData.append('categoryImg', imageFile)
+      await updateCategory({ id, data: formData }).unwrap()
       setToastMessage('Category updated successfully!')
       setToastVariant('success')
       setShowToast(true)
@@ -84,6 +105,25 @@ const MoviesCategoryEdit: React.FC<Props> = ({ id }) => {
                       <option value="active">Active</option>
                       <option value="inactive">Inactive</option>
                     </select>
+                  </div>
+                </Col>
+                <Col lg={6}>
+                  <div className="mb-3">
+                    <label className="form-label">Category Image</label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="form-control"
+                      onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+                    />
+                    {(preview || categoryImg) && (
+                      <img
+                        src={preview || categoryImg}
+                        alt="Category"
+                        className="rounded mt-2"
+                        style={{ width: 96, height: 96, objectFit: 'cover' }}
+                      />
+                    )}
                   </div>
                 </Col>
               </Row>

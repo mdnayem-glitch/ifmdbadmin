@@ -11,8 +11,14 @@ export interface IGeneralSettings {
   linkedin: string
   twitter: string
   youtube: string
-  favicon: string | null // URL from API
-  logo: string | null // URL from API
+  favicon: string // image URL from API ('' when not uploaded)
+  logo: string
+  address: string
+  footercopyright: string
+  googlePlayImg: string
+  googlePlayUrl: string
+  applePlayImg: string
+  applePlayUrl: string
   createdAt: string
   updatedAt: string
 }
@@ -41,7 +47,7 @@ export const generalSettingsApi = createApi({
         url: '/general-settings',
         method: 'PUT',
         body: formData,
-        // ❌ do NOT set Content-Type, browser will set it with boundary
+        // do NOT set Content-Type: the browser adds it with the multipart boundary
       }),
       transformResponse: (response: GeneralSettingsResponse) => response.data,
       invalidatesTags: ['generalSettings'],

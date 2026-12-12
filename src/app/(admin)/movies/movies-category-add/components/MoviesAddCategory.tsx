@@ -10,6 +10,7 @@ import { useCreateMovieCategoryMutation } from '@/store/movieCategory'
 
 type FormValues = {
   title: string
+  categoryImg: File
   status: string
 }
 
@@ -47,6 +48,38 @@ const GeneralInformationCard = ({ control }: GeneralInformationCardProps) => {
               )}
             />
           </Col>
+
+          {/* Category Image */}
+          <Col lg={6}>
+            <div className="mt-3">
+              <label className="form-label">Category Image</label>
+              <Controller
+                name="categoryImg"
+                control={control}
+                render={({ field, fieldState }) => (
+                  <>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className={`form-control ${fieldState.error ? 'is-invalid' : ''}`}
+                      ref={field.ref}
+                      onBlur={field.onBlur}
+                      onChange={(e) => field.onChange(e.target.files?.[0])}
+                    />
+                    {fieldState.error && <div className="invalid-feedback">{fieldState.error.message}</div>}
+                    {field.value && (
+                      <img
+                        src={URL.createObjectURL(field.value)}
+                        alt="Preview"
+                        className="rounded mt-2"
+                        style={{ width: 96, height: 96, objectFit: 'cover' }}
+                      />
+                    )}
+                  </>
+                )}
+              />
+            </div>
+          </Col>
         </Row>
       </CardBody>
     </Card>
@@ -63,12 +96,16 @@ const MoviesAddCategory = () => {
 
   const messageSchema = yup.object({
     title: yup.string().required('Please enter title'),
+    categoryImg: yup
+      .mixed<File>()
+      .required('Please select category image')
+      .test('fileSize', 'Image must be 2 MB or smaller', (file) => !file || file.size <= 2 * 1024 * 1024),
     status: yup.string().required('Please select status'),
   })
 
   const { reset, handleSubmit, control } = useForm<FormValues>({
     resolver: yupResolver(messageSchema),
-    defaultValues: { title: '', status: '' },
+    defaultValues: { title: '', categoryImg: undefined, status: '' },
   })
 
   const showMessage = (msg: string, type: 'success' | 'danger' = 'success') => {
@@ -79,8 +116,11 @@ const MoviesAddCategory = () => {
 
   const onSubmit = async (values: FormValues) => {
     try {
-      const payload = { ...values, status: values.status?.toLowerCase() }
-      await createCategory(payload).unwrap() // ✅ send JSON not FormData
+      const formData = new FormData()
+      formData.append('title', values.title.trim())
+      formData.append('status', values.status.toLowerCase())
+      formData.append('categoryImg', values.categoryImg)
+      await createCategory(formData).unwrap() // ✅ send FormData
       showMessage('Category created successfully!', 'success')
       setTimeout(() => {
         router.push('/movies/movies-category-list')

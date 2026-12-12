@@ -43,13 +43,25 @@ export interface IEventPass {
   description?: string
 }
 
+// Card layout inside a home page section
+export type SectionType = 'vertical' | 'horizontal'
+
+// Populated ref (when backend uses populate) or plain ObjectId string
+export interface IHomeRef {
+  _id: string
+  title?: string
+  name?: string
+}
+
 export interface IEvents {
   _id: string
   title: string
   description: string
+  shortDesc?: string
   eventType: string
   category: string
   categoryId?: string
+  eventCategories?: string[]
   eventLanguage: string
   startDate: string
   endDate: string
@@ -64,6 +76,7 @@ export interface IEvents {
   maxTicketsPerPerson: number
   totalTicketsSold: number
   posterImage: string
+  verticalPoster?: string
   galleryImages: string[]
   performers: IPerformer[]
   organizers: IOrganizer[]
@@ -72,9 +85,17 @@ export interface IEvents {
   cloudflareVideoUid?: string
   status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled' | string
   isActive: boolean
+  isGovernmentEvent?: boolean
+  // ===== Home page placement =====
+  homeSection?: string | IHomeRef | null // dropdown -> SectionDivider
+  homeSectionTitle?: string | IHomeRef | null // dropdown -> SectionTitle
+  sectionType?: SectionType // dropdown: vertical | horizontal
+  order?: number // lower comes first
+  homeBanner?: boolean // toggle
   isScheduled?: boolean
-  visibleFrom?: string
-  visibleUntil?: string
+  visibleFrom?: string | null
+  visibleUntil?: string | null
+  autoDeleteOnExpiry?: boolean
   vendorId?: string
   createdAt: string
   updatedAt: string
@@ -87,6 +108,21 @@ interface EventsResponse {
   data: IEvents | IEvents[]
 }
 
+// Shared helper: build "?page=1&limit=10" style query string
+const buildQuery = (params?: Record<string, string | number | boolean | undefined | null>) => {
+  if (!params) return ''
+  const qs = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      qs.append(key, String(value))
+    }
+  })
+  const str = qs.toString()
+  return str ? `?${str}` : ''
+}
+
+const toArray = (response: EventsResponse) => (Array.isArray(response.data) ? response.data : [response.data])
+
 export const eventsApi = createApi({
   reducerPath: 'eventsApi',
   baseQuery: baseQueryWithAuth,
@@ -94,7 +130,7 @@ export const eventsApi = createApi({
   endpoints: (builder) => ({
     getEvents: builder.query<IEvents[], void>({
       query: () => '/events?vendorOnly=true&limit=1000&sortBy=createdAt&sortOrder=desc',
-      transformResponse: (response: EventsResponse) => (Array.isArray(response.data) ? response.data : [response.data]),
+      transformResponse: toArray,
       providesTags: ['Events'],
     }),
 
@@ -143,88 +179,72 @@ export const eventsApi = createApi({
 
     // Get best events this week
     getBestEventsThisWeek: builder.query<IEvents[], { page?: number; limit?: number } | void>({
-      query: (params) => {
-        let url = '/events/best-this-week'
-        if (params) {
-          const queryParams = new URLSearchParams()
-          if (params.page) queryParams.append('page', String(params.page))
-          if (params.limit) queryParams.append('limit', String(params.limit))
-          if (queryParams.toString()) url += `?${queryParams.toString()}`
-        }
-        return url
-      },
-      transformResponse: (response: EventsResponse) => (Array.isArray(response.data) ? response.data : [response.data]),
+      query: (params) => `/events/best-this-week${buildQuery(params || undefined)}`,
+      transformResponse: toArray,
       providesTags: ['Events'],
     }),
 
     // Get events by category
     getEventsByCategory: builder.query<IEvents[], { categoryId: string; page?: number; limit?: number }>({
-      query: ({ categoryId, page, limit }) => {
-        let url = `/events/category/${categoryId}`
-        const queryParams = new URLSearchParams()
-        if (page) queryParams.append('page', String(page))
-        if (limit) queryParams.append('limit', String(limit))
-        if (queryParams.toString()) url += `?${queryParams.toString()}`
-        return url
-      },
-      transformResponse: (response: EventsResponse) => (Array.isArray(response.data) ? response.data : [response.data]),
+      query: ({ categoryId, page, limit }) => `/events/category/${categoryId}${buildQuery({ page, limit })}`,
+      transformResponse: toArray,
       providesTags: ['Events'],
     }),
 
     // Get events by language
     getEventsByLanguage: builder.query<IEvents[], { eventLanguage: string; page?: number; limit?: number }>({
-      query: ({ eventLanguage, page, limit }) => {
-        let url = `/events/language/${eventLanguage}`
-        const queryParams = new URLSearchParams()
-        if (page) queryParams.append('page', String(page))
-        if (limit) queryParams.append('limit', String(limit))
-        if (queryParams.toString()) url += `?${queryParams.toString()}`
-        return url
-      },
-      transformResponse: (response: EventsResponse) => (Array.isArray(response.data) ? response.data : [response.data]),
+      query: ({ eventLanguage, page, limit }) => `/events/language/${eventLanguage}${buildQuery({ page, limit })}`,
+      transformResponse: toArray,
+      providesTags: ['Events'],
+    }),
+
+    // ===== Home page placement =====
+
+    // Events shown in the home page banner (homeBanner = true), sorted by order
+    getHomeBannerEvents: builder.query<IEvents[], { page?: number; limit?: number } | void>({
+      query: (params) => `/events/home-banner${buildQuery(params || undefined)}`,
+      transformResponse: toArray,
+      providesTags: ['Events'],
+    }),
+
+    // Events of one home page section, sorted by order
+    getEventsByHomeSection: builder.query<
+      IEvents[],
+      {
+        sectionId: string
+        homeSectionTitle?: string
+        sectionType?: SectionType
+        page?: number
+        limit?: number
+      }
+    >({
+      query: ({ sectionId, ...rest }) => `/events/home-section/${sectionId}${buildQuery(rest)}`,
+      transformResponse: toArray,
       providesTags: ['Events'],
     }),
 
     // ===== Event Bookings =====
-    
+
     // Get all event bookings
-    getEventBookings: builder.query<{ bookings: any[]; meta: any }, { 
-      page?: number; 
-      limit?: number; 
-      userId?: string;
-      eventId?: string;
-      vendorId?: string;
-      search?: string;
-      paymentStatus?: string;
-      bookingStatus?: string;
-      startDate?: string;
-      endDate?: string;
-      sortBy?: string;
-      sortOrder?: string;
-    } | void>({
-      query: (params) => {
-        let url = '/events/bookings'
-        if (params) {
-          const queryParams = new URLSearchParams()
-          if (params.page) queryParams.append('page', String(params.page))
-          if (params.limit) queryParams.append('limit', String(params.limit))
-          if (params.userId) queryParams.append('userId', params.userId)
-          if (params.eventId) queryParams.append('eventId', params.eventId)
-          if (params.vendorId) queryParams.append('vendorId', params.vendorId)
-          if (params.search) queryParams.append('search', params.search)
-          if (params.paymentStatus) queryParams.append('paymentStatus', params.paymentStatus)
-          if (params.bookingStatus) queryParams.append('bookingStatus', params.bookingStatus)
-          if (params.startDate) queryParams.append('startDate', params.startDate)
-          if (params.endDate) queryParams.append('endDate', params.endDate)
-          if (params.sortBy) queryParams.append('sortBy', params.sortBy)
-          if (params.sortOrder) queryParams.append('sortOrder', params.sortOrder)
-          if (queryParams.toString()) url += `?${queryParams.toString()}`
-        }
-        return url
-      },
+    getEventBookings: builder.query<
+      { bookings: any[]; meta: any },
+      {
+        page?: number
+        limit?: number
+        userId?: string
+        eventId?: string
+        paymentStatus?: string
+        bookingStatus?: string
+        startDate?: string
+        endDate?: string
+        sortBy?: string
+        sortOrder?: string
+      } | void
+    >({
+      query: (params) => `/events/bookings${buildQuery(params || undefined)}`,
       transformResponse: (response: any) => ({
         bookings: Array.isArray(response.data) ? response.data : [response.data],
-        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 }
+        meta: response.meta || { page: 1, limit: 10, total: 0, totalPages: 0 },
       }),
       providesTags: ['Events'],
     }),
@@ -264,24 +284,9 @@ export interface ICustomerDetails {
   phone: string
 }
 
-export interface IEventSnapshot {
-  title?: string
-  posterImage?: string
-  startDate?: string | null
-  endDate?: string | null
-  startTime?: string
-  venueName?: string
-  city?: string
-  address?: string
-}
-
 export interface IEventBooking {
   _id: string
-  eventId: IEvents | string | null
-  vendorId?: string | null
-  eventTitle?: string
-  eventSnapshot?: IEventSnapshot
-  isEventDeleted?: boolean
+  eventId: IEvents | string
   userId: { _id: string; name: string; email: string; phone?: string } | string
   bookingReference: string
   quantity: number
@@ -302,7 +307,7 @@ export interface IEventBooking {
   discountAmount: number
   finalAmount: number
   paymentStatus: 'pending' | 'completed' | 'failed' | 'refunded'
-  bookingStatus: 'pending' | 'confirmed' | 'cancelled' | 'expired'
+  bookingStatus: 'confirmed' | 'cancelled' | 'expired'
   paymentMethod: string
   transactionId: string
   bookedAt: string
@@ -325,15 +330,18 @@ interface EventBookingsResponse {
   }
 }
 
-export const { 
-  useGetEventsQuery, 
-  useGetEventsByIdQuery, 
-  useCreateEventsMutation, 
-  useUpdateEventsMutation, 
+export const {
+  useGetEventsQuery,
+  useGetEventsByIdQuery,
+  useCreateEventsMutation,
+  useUpdateEventsMutation,
   useDeleteEventsMutation,
   useGetBestEventsThisWeekQuery,
   useGetEventsByCategoryQuery,
   useGetEventsByLanguageQuery,
+  // Home page placement
+  useGetHomeBannerEventsQuery,
+  useGetEventsByHomeSectionQuery,
   // Event Bookings
   useGetEventBookingsQuery,
   useGetEventBookingByIdQuery,

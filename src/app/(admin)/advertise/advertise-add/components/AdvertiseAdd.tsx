@@ -1,154 +1,182 @@
 'use client'
-import { yupResolver } from '@hookform/resolvers/yup'
-import React, { useState } from 'react'
-import * as yup from 'yup'
-import { Button, Card, CardBody, CardHeader, CardTitle, Col, Row, Toast, ToastContainer } from 'react-bootstrap'
-import { Control, Controller, Resolver, useForm } from 'react-hook-form'
-import { useRouter } from 'next/navigation'
+
 import { useCreateAdvertiseMutation } from '@/store/advertiseApi'
+import { yupResolver } from '@hookform/resolvers/yup'
+import { useRouter } from 'next/navigation'
+import { useEffect, useMemo, useState } from 'react'
+import { Button, Card, CardBody, CardHeader, CardTitle, Col, Row, Toast, ToastContainer } from 'react-bootstrap'
+import { FieldErrors, Resolver, UseFormRegister, useForm } from 'react-hook-form'
+import * as yup from 'yup'
+
+const MAX_SIZE_MB = 5
 
 type FormValues = {
-  link: string
+  title: string
+  subtitle: string
+  badge: string
+  btntext: string
+  link?: string
   status: 'active' | 'inactive'
-  image: FileList
 }
 
-type GeneralInformationCardProps = {
-  control: Control<FormValues>
-  setImage: React.Dispatch<React.SetStateAction<File | null>>
-  errors: any
-}
+type ToastState = { show: boolean; message: string; variant: 'success' | 'danger' }
 
-const GeneralInformationCard = ({ control, setImage, errors }: GeneralInformationCardProps) => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle as={'h4'}>Add Advertise</CardTitle>
-      </CardHeader>
-      <CardBody>
-        <Row>
-          {/* ✅ File Upload */}
-          <Col lg={6}>
+const schema = yup.object({
+  title: yup.string().trim().required('Title is required'),
+  subtitle: yup.string().trim().required('Subtitle is required'),
+  badge: yup.string().trim().required('Badge is required'),
+  btntext: yup.string().trim().required('Button text is required'),
+  link: yup.string().trim().url('Must be a valid URL').optional(),
+  status: yup.string().oneOf(['active', 'inactive']).required('Status is required'),
+})
+
+const TEXT_FIELDS = [
+  { name: 'title', label: 'Title', placeholder: 'Enter title' },
+  { name: 'subtitle', label: 'Subtitle', placeholder: 'Enter subtitle' },
+  { name: 'badge', label: 'Badge', placeholder: 'e.g. New' },
+  { name: 'btntext', label: 'Button Text', placeholder: 'e.g. Read Now' },
+] as const
+
+/* ---------- Form card ---------- */
+
+const GeneralInformationCard = ({
+  register,
+  errors,
+  preview,
+  imageError,
+  onImageChange,
+}: {
+  register: UseFormRegister<FormValues>
+  errors: FieldErrors<FormValues>
+  preview: string | null
+  imageError: string
+  onImageChange: (e: React.ChangeEvent<HTMLInputElement>) => void
+}) => (
+  <Card>
+    <CardHeader>
+      <CardTitle as={'h4'}>Add Advertise</CardTitle>
+    </CardHeader>
+    <CardBody>
+      <Row>
+        {TEXT_FIELDS.map(({ name, label, placeholder }) => (
+          <Col lg={6} key={name}>
             <div className="mb-3">
-              <label className="form-label">Upload Advertise</label>
-              <Controller
-                name="image"
-                control={control}
-                render={({ field }) => (
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="form-control"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files[0]) {
-                        setImage(e.target.files[0])
-                        field.onChange(e.target.files) // store FileList in RHF
-                      }
-                    }}
-                  />
-                )}
-              />
-              {errors.image && <p className="text-danger">{errors.image.message}</p>}
+              <label className="form-label">{label}</label>
+              <input type="text" className={`form-control ${errors[name] ? 'is-invalid' : ''}`} placeholder={placeholder} {...register(name)} />
+              {errors[name] && <div className="invalid-feedback">{errors[name]?.message}</div>}
             </div>
           </Col>
+        ))}
 
-          {/* ✅ URL Input */}
-          <Col lg={6}>
-            <div className="mb-3">
-              <label className="form-label">Link</label>
-              <Controller
-                name="link"
-                control={control}
-                render={({ field }) => <input type="url" className="form-control" placeholder="https://example.com" {...field} />}
-              />
-              {errors.link && <p className="text-danger">{errors.link.message}</p>}
-            </div>
-          </Col>
+        <Col lg={6}>
+          <div className="mb-3">
+            <label className="form-label">Link (optional)</label>
+            <input type="url" className={`form-control ${errors.link ? 'is-invalid' : ''}`} placeholder="https://example.com" {...register('link')} />
+            {errors.link && <div className="invalid-feedback">{errors.link.message}</div>}
+          </div>
+        </Col>
 
-          {/* ✅ Status Dropdown */}
-          <Col lg={6}>
+        <Col lg={6}>
+          <div className="mb-3">
             <label className="form-label">Status</label>
-            <Controller
-              name="status"
-              control={control}
-              render={({ field }) => (
-                <select className="form-select" {...field}>
-                  <option value="">Select Status</option>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-              )}
-            />
-            {errors.status && <p className="text-danger">{errors.status.message}</p>}
-          </Col>
-        </Row>
-      </CardBody>
-    </Card>
-  )
-}
+            <select className={`form-select ${errors.status ? 'is-invalid' : ''}`} {...register('status')}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+            {errors.status && <div className="invalid-feedback">{errors.status.message}</div>}
+          </div>
+        </Col>
+
+        <Col lg={6}>
+          <div className="mb-3">
+            <label className="form-label">Upload Advertise</label>
+            <input type="file" accept="image/*" className={`form-control ${imageError ? 'is-invalid' : ''}`} onChange={onImageChange} />
+            {imageError && <div className="invalid-feedback">{imageError}</div>}
+            {preview && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={preview} alt="Preview" className="mt-2 img-fluid rounded border" style={{ maxHeight: 160, objectFit: 'contain' }} />
+            )}
+          </div>
+        </Col>
+      </Row>
+    </CardBody>
+  </Card>
+)
+
+/* ---------- Page ---------- */
 
 const AdvertiseAdd = () => {
-  // ✅ Toast state
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
-  const [showToast, setShowToast] = useState(false)
-
-  const [image, setImage] = useState<File | null>(null)
   const router = useRouter()
   const [createAdvertise, { isLoading }] = useCreateAdvertiseMutation()
 
-  // ✅ Validation Schema
-  const schema = yup.object({
-    link: yup.string().url('Must be a valid URL').required('Link is required'),
-    status: yup.string().oneOf(['active', 'inactive']).required('Status is required'),
-    image: yup.mixed<FileList>().test('required', 'Image is required', (value) => value && value.length > 0),
-  })
+  const [image, setImage] = useState<File | null>(null)
+  const [imageError, setImageError] = useState('')
+  const [toast, setToast] = useState<ToastState>({ show: false, message: '', variant: 'success' })
 
   const {
-    control,
+    register,
     handleSubmit,
-    reset,
     formState: { errors },
   } = useForm<FormValues>({
-    resolver: yupResolver(schema) as Resolver<FormValues, any>,
+    resolver: yupResolver(schema) as Resolver<FormValues>,
+    defaultValues: { title: '', subtitle: '', badge: '', btntext: '', link: '', status: 'active' },
   })
 
-  // ✅ Toast trigger
-  const showMessage = (msg: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
+  // preview of the selected file (freed when it changes)
+  const preview = useMemo(() => (image ? URL.createObjectURL(image) : null), [image])
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [preview])
+
+  const showMessage = (message: string, variant: ToastState['variant']) => setToast({ show: true, message, variant })
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0] ?? null
+    setImageError('')
+
+    if (selected && !selected.type.startsWith('image/')) {
+      setImage(null)
+      setImageError('Please select an image file')
+      return
+    }
+    if (selected && selected.size > MAX_SIZE_MB * 1024 * 1024) {
+      setImage(null)
+      setImageError(`Image must be smaller than ${MAX_SIZE_MB} MB`)
+      return
+    }
+    setImage(selected)
   }
 
   const onSubmit = async (values: FormValues) => {
     if (!image) {
-      alert('Please upload an image.')
+      setImageError('Image is required')
       return
     }
 
     const formData = new FormData()
-    formData.append('link', values.link) // ✅ fixed
+    formData.append('title', values.title)
+    formData.append('subtitle', values.subtitle)
+    formData.append('badge', values.badge)
+    formData.append('btntext', values.btntext)
     formData.append('status', values.status)
+    if (values.link) formData.append('link', values.link)
     formData.append('image', image)
 
     try {
       await createAdvertise(formData).unwrap()
-      showMessage('Advertise Created successfully!', 'success')
-      setTimeout(() => {
-        router.push('/advertise/advertise-list')
-      }, 2000)
-      reset()
-      setImage(null)
+      showMessage('Advertise created successfully!', 'success')
+      setTimeout(() => router.push('/advertise/advertise-list'), 1500)
     } catch (err: any) {
-      console.error('Error:', err)
-      showMessage(err?.data?.message || 'Failed to Create Advertise', 'error')
+      showMessage(err?.data?.message || 'Failed to create Advertise', 'danger')
     }
   }
 
   return (
     <>
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <GeneralInformationCard control={control} setImage={setImage} errors={errors} />
+      <form onSubmit={handleSubmit(onSubmit)} noValidate>
+        <GeneralInformationCard register={register} errors={errors} preview={preview} imageError={imageError} onImageChange={handleImageChange} />
 
         <div className="p-3 bg-light mb-3 rounded">
           <Row className="justify-content-end g-2">
@@ -161,10 +189,9 @@ const AdvertiseAdd = () => {
         </div>
       </form>
 
-      {/* ✅ Toast Notification */}
-      <ToastContainer className="p-3" position="top-end" style={{ position: 'fixed', top: 20, right: 20, zIndex: 9999 }}>
-        <Toast onClose={() => setShowToast(false)} show={showToast} delay={3000} autohide bg={toastVariant}>
-          <Toast.Body className="text-white">{toastMessage}</Toast.Body>
+      <ToastContainer className="p-3" position="top-end" style={{ position: 'fixed', zIndex: 9999 }}>
+        <Toast onClose={() => setToast((t) => ({ ...t, show: false }))} show={toast.show} delay={3000} autohide bg={toast.variant}>
+          <Toast.Body className="text-white">{toast.message}</Toast.Body>
         </Toast>
       </ToastContainer>
     </>

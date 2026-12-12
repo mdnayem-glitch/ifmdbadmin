@@ -33,6 +33,10 @@ import { scannerApi } from './scannerApi'
 import { homepageCategoryApi } from './homepageCategoryApi'
 import { eventParticipationTypeApi } from './eventParticipationTypeApi'
 import { eventTypeApi } from './eventTypeApi'
+import { feedbackApi } from './feedbackApi'
+import { popularLanguagesApi } from './popularLanguagesApi'
+import { popularGenersApi } from './popularGenersApi'
+import { homeRefsApi } from './homeRefsApi'
 
 export const store = configureStore({
   reducer: {
@@ -70,6 +74,10 @@ export const store = configureStore({
     [homepageCategoryApi.reducerPath]: homepageCategoryApi.reducer,
     [eventParticipationTypeApi.reducerPath]: eventParticipationTypeApi.reducer,
     [eventTypeApi.reducerPath]: eventTypeApi.reducer,
+    [feedbackApi.reducerPath]: feedbackApi.reducer,
+    [popularLanguagesApi.reducerPath]: popularLanguagesApi.reducer,
+    [popularGenersApi.reducerPath]: popularGenersApi.reducer,
+    [homeRefsApi.reducerPath]: homeRefsApi.reducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
@@ -108,6 +116,10 @@ export const store = configureStore({
       homepageCategoryApi.middleware,
       eventParticipationTypeApi.middleware,
       eventTypeApi.middleware,
+      feedbackApi.middleware,
+      popularLanguagesApi.middleware,
+      popularGenersApi.middleware,
+      homeRefsApi.middleware,
     ),
 })
 

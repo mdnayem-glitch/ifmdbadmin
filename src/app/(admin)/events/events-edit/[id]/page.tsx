@@ -1,18 +1,22 @@
+/* eslint-disable @next/next/no-img-element */
 'use client'
 
-import { useGetEventsByIdQuery, useUpdateEventsMutation, IEvents, ISeatType } from '@/store/eventsApi'
+import { useGetEventsByIdQuery, useUpdateEventsMutation } from '@/store/eventsApi'
 import { useGetEventCategoriesQuery, IEventCategory } from '@/store/eventCategoryApi'
 import { useGetActiveParticipationTypesQuery } from '@/store/eventParticipationTypeApi'
 import { useGetActiveEventTypesQuery } from '@/store/eventTypeApi'
 import { useUploadSingleMutation } from '@/store/uploadApi'
-import Link from 'next/link'
+// ⚠️ ADJUST THESE 2 IMPORTS to your real section API files / hook names
+
 import { useParams, useRouter } from 'next/navigation'
-import React, { useEffect, useState, useRef } from 'react'
-import { Button, Card, CardBody, CardHeader, CardTitle, Col, Container, Row, Spinner, Toast, ToastContainer, ProgressBar } from 'react-bootstrap'
+import React, { useEffect, useState } from 'react'
+import { Button, Col, Row, Spinner, Toast, ToastContainer, ProgressBar } from 'react-bootstrap'
 import * as yup from 'yup'
 import { yupResolver } from '@hookform/resolvers/yup'
 import { useForm } from 'react-hook-form'
 import CloudflareVideoUploader from '@/components/CloudflareVideoUploader'
+import './event-form.css' // same stylesheet as EventsAdd
+import { useGetSectionDividersQuery, useGetSectionTitlesQuery } from '@/store/sectionSettingsApi'
 
 // Seat Type Interface
 interface ILocalSeatType {
@@ -37,6 +41,7 @@ interface ILocalEventPass {
 // Validation Schema
 const schema = yup.object().shape({
   title: yup.string().required('Please enter title'),
+  shortDesc: yup.string().max(300, 'Max 300 characters').optional(),
   description: yup.string().required('Please enter description'),
   eventType: yup.string().required('Please select event type'),
   category: yup.string().required('Please select category'),
@@ -52,40 +57,98 @@ const schema = yup.object().shape({
   city: yup.string().required('City required'),
   state: yup.string().required('State required'),
   postalCode: yup.string().required('Postal code required'),
-  latitude: yup.number().nullable().transform((value, originalValue) => originalValue === '' ? null : value),
-  longitude: yup.number().nullable().transform((value, originalValue) => originalValue === '' ? null : value),
+  latitude: yup
+    .number()
+    .nullable()
+    .transform((value, originalValue) => (originalValue === '' ? null : value)),
+  longitude: yup
+    .number()
+    .nullable()
+    .transform((value, originalValue) => (originalValue === '' ? null : value)),
   ticketPrice: yup.number().typeError('Enter valid price').required('Ticket price required'),
   totalSeats: yup.number().typeError('Enter valid number').required('Total seats required'),
   availableSeats: yup.number().typeError('Enter valid number').required('Available seats required'),
   maxTicketsPerPerson: yup.number().typeError('Enter valid number').default(10),
-  homeSection: yup.string().oneOf(['', 'trending_events', 'celebrity_events', 'exclusive_invite_only', 'near_you']).optional(),
+
+  // ===== Home page placement =====
+  homeSection: yup.string().optional(), // SectionDivider _id or ''
+  homeSectionTitle: yup.string().optional(), // SectionTitle _id or ''
+  sectionType: yup.string().oneOf(['vertical', 'horizontal']).default('vertical'),
+  order: yup.number().typeError('Enter valid number').min(0, 'Cannot be negative').default(0),
+  homeBanner: yup.boolean().default(false),
 })
 
 type FormValues = yup.InferType<typeof schema> & {
   posterImage?: string
-  performers?: string[]
-  organizers?: string[]
-  seatTypes?: ILocalSeatType[]
-  eventPasses?: ILocalEventPass[]
-  homeSection?: string
+}
+
+// Tabs: which form fields belong to which tab (used for the red error dot)
+const TABS = [
+  {
+    key: 'basic',
+    label: 'Basic info',
+    icon: '📝',
+    fields: ['title', 'shortDesc', 'description', 'eventType', 'category', 'eventLanguage', 'status'],
+  },
+  { key: 'media', label: 'Media', icon: '🖼️', fields: [] as string[] },
+  {
+    key: 'when',
+    label: 'Date & venue',
+    icon: '📅',
+    fields: ['startDate', 'endDate', 'startTime', 'endTime', 'venueName', 'address', 'city', 'state', 'postalCode'],
+  },
+  { key: 'tickets', label: 'Tickets', icon: '🎟️', fields: ['ticketPrice', 'totalSeats', 'availableSeats', 'maxTicketsPerPerson'] },
+  { key: 'people', label: 'People', icon: '🎤', fields: [] as string[] },
+  { key: 'home', label: 'Home page', icon: '🏠', fields: ['homeSection', 'homeSectionTitle', 'sectionType', 'order', 'homeBanner'] },
+]
+
+const LANGUAGES = [
+  'English',
+  'Hindi',
+  'Telugu',
+  'Malayalam',
+  'Tamil',
+  'Kannada',
+  'Bengali',
+  'Marathi',
+  'Gujarati',
+  'Punjabi',
+  'Urdu',
+  'Odia',
+  'Assamese',
+  'Multilingual',
+  'Other',
+]
+
+const FALLBACK_IMG = 'https://res.cloudinary.com/drulco0au/image/upload/v1770982075/ss_ldwhjh.png'
+
+// Works for both { title } and { name } shaped section documents
+const labelOf = (item: any): string => item?.title || item?.name || item?._id
+
+// homeSection can come as a string id, a populated object, or an old enum string
+const isObjectId = (v: any) => typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v)
+const idOf = (v: any): string => {
+  const id = v && typeof v === 'object' ? v._id : v
+  return isObjectId(id) ? id : ''
 }
 
 const EventsEdit = () => {
   const router = useRouter()
   const params = useParams()
   const eventId = typeof params?.id === 'string' ? params.id : undefined
-  const formRef = useRef<HTMLFormElement>(null)
+
+  const [activeTab, setActiveTab] = useState('basic')
 
   const [poster, setPoster] = useState<File | null>(null)
   const [verticalPoster, setVerticalPoster] = useState<File | null>(null)
   const [existingPosterUrl, setExistingPosterUrl] = useState<string>('')
   const [existingVerticalPosterUrl, setExistingVerticalPosterUrl] = useState<string>('')
+  const [posterPreview, setPosterPreview] = useState<string | null>(null)
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [toastVariant, setToastVariant] = useState<'success' | 'danger'>('success')
   const [showToast, setShowToast] = useState(false)
-  const [posterPreview, setPosterPreview] = useState<string | null>(null)
-  
+
   // Video state
   const [videoUrl, setVideoUrl] = useState('')
   const [cloudflareVideoUid, setCloudflareVideoUid] = useState('')
@@ -93,26 +156,67 @@ const EventsEdit = () => {
   // Upload loading states
   const [isUploadingPoster, setIsUploadingPoster] = useState(false)
   const [isUploadingVerticalPoster, setIsUploadingVerticalPoster] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadStatus, setUploadStatus] = useState('')
 
   // Seat Types state
-  const [seatTypes, setSeatTypes] = useState<ILocalSeatType[]>([
-    { name: 'Normal', price: 0, totalSeats: 0, availableSeats: 0 }
-  ])
+  const [seatTypes, setSeatTypes] = useState<ILocalSeatType[]>([{ name: 'Normal', price: 0, totalSeats: 0, availableSeats: 0 }])
 
   // Event Passes state (multi-day access)
   const [eventPasses, setEventPasses] = useState<ILocalEventPass[]>([])
 
   const [selectedParticipationType, setSelectedParticipationType] = useState<string>('')
 
-  // Fetch event categories
+  // Performers
+  const [performers, setPerformers] = useState<any[]>([{ name: '', type: '', bio: '', image: null, imagePreview: '', existingImage: '' }])
+  // Organizers
+  const [organizers, setOrganizers] = useState<any[]>([{ name: '', email: '', phone: '', logo: null, logoPreview: '', existingLogo: '' }])
+
+  // Dropdown data
   const { data: eventCategories = [], isLoading: categoriesLoading } = useGetEventCategoriesQuery()
-  // Fetch admin-managed active participation types for the select dropdown
   const { data: participationTypes = [], isLoading: participationTypesLoading } = useGetActiveParticipationTypesQuery()
-  // Fetch admin-managed active event types for the Event Type select dropdown
   const { data: eventTypes = [], isLoading: eventTypesLoading } = useGetActiveEventTypesQuery()
+  const { data: sectionDividers = [], isLoading: sectionsLoading } = useGetSectionDividersQuery()
+  const { data: sectionTitles = [], isLoading: sectionTitlesLoading } = useGetSectionTitlesQuery()
   const [uploadSingle] = useUploadSingleMutation()
+
+  const { data: event, isLoading: isFetching, isError } = useGetEventsByIdQuery(eventId!, { skip: !eventId })
+  const [updateEvent, { isLoading }] = useUpdateEventsMutation()
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    watch,
+    formState: { errors },
+  } = useForm<FormValues>({
+    resolver: yupResolver(schema),
+    defaultValues: {
+      eventLanguage: 'English',
+      maxTicketsPerPerson: 10,
+      shortDesc: '',
+      homeSection: '',
+      homeSectionTitle: '',
+      sectionType: 'vertical',
+      order: 0,
+      homeBanner: false,
+    } as FormValues,
+  })
+
+  const shortDescLength = (watch('shortDesc') || '').length
+
+  // is-invalid class helper
+  const inv = (name: keyof FormValues) => (errors[name] ? 'is-invalid' : '')
+
+  // Red dot on a tab when any of its fields has an error
+  const tabHasError = (fields: string[]) => fields.some((f) => (errors as any)[f])
+
+  const showMessage = (msg: string, type: 'success' | 'danger' = 'success') => {
+    setToastMessage(msg)
+    setToastVariant(type)
+    setShowToast(true)
+  }
 
   const handlePosterChange = (file: File | null) => {
     setPoster(file)
@@ -126,49 +230,19 @@ const EventsEdit = () => {
     }
   }
 
-  const { data: event, isLoading: isFetching, isError } = useGetEventsByIdQuery(eventId!, { skip: !eventId })
-
-  const [updateEvent, { isLoading }] = useUpdateEventsMutation()
-
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<FormValues>({
-    resolver: yupResolver(schema),
-    defaultValues: {
-      eventLanguage: 'English',
-      maxTicketsPerPerson: 10,
-      homeSection: '',
-    } as FormValues,
-  })
-
-  // Show validation errors as toast
-  useEffect(() => {
-    const errorMessages = Object.values(errors).map(error => error?.message).filter(Boolean)
-    if (errorMessages.length > 0) {
-      showMessage(errorMessages[0] as string, 'danger')
-    }
-  }, [errors])
-
-  // Add seat type
+  // ===== Seat types =====
   const addSeatType = () => {
     setSeatTypes([...seatTypes, { name: '', price: 0, totalSeats: 0, availableSeats: 0 }])
   }
 
-  // Remove seat type
   const removeSeatType = (index: number) => {
     if (seatTypes.length > 1) {
       setSeatTypes(seatTypes.filter((_, i) => i !== index))
     }
   }
 
-  // Handle seat type change
   const handleSeatTypeChange = (index: number, field: keyof ILocalSeatType, value: string | number) => {
-    setSeatTypes(prev => {
+    setSeatTypes((prev) => {
       const updated = [...prev]
       if (field === 'name') {
         updated[index] = { ...updated[index], [field]: value as string }
@@ -179,9 +253,9 @@ const EventsEdit = () => {
     })
   }
 
-  // === EVENT PASSES ===
+  // ===== Event passes =====
   const addEventPass = () => {
-    setEventPasses(prev => [
+    setEventPasses((prev) => [
       ...prev,
       {
         name: '',
@@ -197,15 +271,11 @@ const EventsEdit = () => {
   }
 
   const removeEventPass = (index: number) => {
-    setEventPasses(prev => prev.filter((_, i) => i !== index))
+    setEventPasses((prev) => prev.filter((_, i) => i !== index))
   }
 
-  const handleEventPassChange = (
-    index: number,
-    field: keyof ILocalEventPass,
-    value: string | number | boolean,
-  ) => {
-    setEventPasses(prev => {
+  const handleEventPassChange = (index: number, field: keyof ILocalEventPass, value: string | number | boolean) => {
+    setEventPasses((prev) => {
       const updated = [...prev]
       if (field === 'name' || field === 'description') {
         updated[index] = { ...updated[index], [field]: value as string }
@@ -218,9 +288,47 @@ const EventsEdit = () => {
     })
   }
 
+  // ===== Performers =====
+  const addPerformer = () => setPerformers([...performers, { name: '', type: '', bio: '', image: null, imagePreview: '', existingImage: '' }])
+
+  const handlePerformerChange = (index: number, field: string, value: any) => {
+    const updated = [...performers]
+    if (field === 'image' && value) {
+      const reader = new FileReader()
+      reader.onloadend = () => {
+        updated[index] = { ...updated[index], image: value, imagePreview: reader.result as string }
+        setPerformers([...updated])
+      }
+      reader.readAsDataURL(value)
+    } else {
+      updated[index] = { ...updated[index], [field]: value }
+      setPerformers(updated)
+    }
+  }
+
+  // ===== Organizers =====
+  const addOrganizers = () => setOrganizers([...organizers, { name: '', email: '', phone: '', logo: null, logoPreview: '', existingLogo: '' }])
+
+  const handleOrganizerChange = (index: number, field: string, value: any) => {
+    const updated = [...organizers]
+    if (field === 'logo' && value) {
+      const reader = new FileReader()
+      reader.onloadend = () => {
+        updated[index] = { ...updated[index], logo: value, logoPreview: reader.result as string }
+        setOrganizers([...updated])
+      }
+      reader.readAsDataURL(value)
+    } else {
+      updated[index] = { ...updated[index], [field]: value }
+      setOrganizers(updated)
+    }
+  }
+
   // Pre-fill form when data is fetched
   useEffect(() => {
     if (event) {
+      const e: any = event
+
       // Format dates for input fields
       const formatDate = (dateStr: string) => {
         if (!dateStr) return ''
@@ -229,63 +337,64 @@ const EventsEdit = () => {
       }
 
       reset({
-        title: event.title || '',
-        description: event.description || '',
-        eventType: event.eventType || '',
-        category: event.category || '',
-        categoryId: event.categoryId || '',
-        eventLanguage: event.eventLanguage || 'English',
-        startDate: formatDate(event.startDate),
-        endDate: formatDate(event.endDate),
-        startTime: event.startTime || '',
-        endTime: event.endTime || '',
-        status: event.status || 'upcoming',
-        ticketPrice: event.ticketPrice || 0,
-        totalSeats: event.totalSeats || 0,
-        availableSeats: event.availableSeats || 0,
-        maxTicketsPerPerson: event.maxTicketsPerPerson || 10,
-        venueName: event.location?.venueName || '',
-        address: event.location?.address || '',
-        city: event.location?.city || '',
-        state: event.location?.state || '',
-        postalCode: event.location?.postalCode || '',
-        latitude: event.location?.latitude ?? null,
-        longitude: event.location?.longitude ?? null,
-          homeSection: (event as any).homeSection || '',
+        title: e.title || '',
+        shortDesc: e.shortDesc || '',
+        description: e.description || '',
+        eventType: e.eventType || '',
+        category: e.category || '',
+        categoryId: e.categoryId || '',
+        eventLanguage: e.eventLanguage || 'English',
+        startDate: formatDate(e.startDate),
+        endDate: formatDate(e.endDate),
+        startTime: e.startTime || '',
+        endTime: e.endTime || '',
+        status: e.status || 'upcoming',
+        ticketPrice: e.ticketPrice || 0,
+        totalSeats: e.totalSeats || 0,
+        availableSeats: e.availableSeats || 0,
+        maxTicketsPerPerson: e.maxTicketsPerPerson || 10,
+        venueName: e.location?.venueName || '',
+        address: e.location?.address || '',
+        city: e.location?.city || '',
+        state: e.location?.state || '',
+        postalCode: e.location?.postalCode || '',
+        latitude: e.location?.latitude ?? null,
+        longitude: e.location?.longitude ?? null,
+        // Home page placement (value may be an id string or a populated object)
+        homeSection: idOf(e.homeSection),
+        homeSectionTitle: idOf(e.homeSectionTitle),
+        sectionType: e.sectionType === 'horizontal' ? 'horizontal' : 'vertical',
+        order: e.order ?? 0,
+        homeBanner: !!e.homeBanner,
       })
 
-      // Set existing poster preview
-      if (event.posterImage) {
-        setExistingPosterUrl(event.posterImage)
-        setPosterPreview(event.posterImage)
+      // Existing poster preview
+      if (e.posterImage) {
+        setExistingPosterUrl(e.posterImage)
+        setPosterPreview(e.posterImage)
+      }
+      if (e.verticalPoster) setExistingVerticalPosterUrl(e.verticalPoster)
+
+      // Existing video
+      if (e.videoUrl) setVideoUrl(e.videoUrl)
+      if (e.cloudflareVideoUid) setCloudflareVideoUid(e.cloudflareVideoUid)
+
+      // Seat types
+      if (e.seatTypes && e.seatTypes.length > 0) {
+        setSeatTypes(
+          e.seatTypes.map((st: any) => ({
+            name: st.name || '',
+            price: st.price || 0,
+            totalSeats: st.totalSeats || 0,
+            availableSeats: st.availableSeats || 0,
+          })),
+        )
       }
 
-      if ((event as any).verticalPoster) {
-        setExistingVerticalPosterUrl((event as any).verticalPoster)
-      }
-
-      // Set existing video URL
-      if ((event as any).videoUrl) {
-        setVideoUrl((event as any).videoUrl)
-      }
-      if ((event as any).cloudflareVideoUid) {
-        setCloudflareVideoUid((event as any).cloudflareVideoUid)
-      }
-
-      // Set seat types
-      if (event.seatTypes && event.seatTypes.length > 0) {
-        setSeatTypes(event.seatTypes.map((st: any) => ({
-          name: st.name || '',
-          price: st.price || 0,
-          totalSeats: st.totalSeats || 0,
-          availableSeats: st.availableSeats || 0,
-        })))
-      }
-
-      // Set event passes (multi-day access)
-      if ((event as any).eventPasses && (event as any).eventPasses.length > 0) {
+      // Event passes (multi-day access)
+      if (e.eventPasses && e.eventPasses.length > 0) {
         setEventPasses(
-          (event as any).eventPasses.map((ep: any) => ({
+          e.eventPasses.map((ep: any) => ({
             name: ep.name || '',
             price: ep.price || 0,
             totalPasses: ep.totalPasses || 0,
@@ -300,14 +409,14 @@ const EventsEdit = () => {
         setEventPasses([])
       }
 
-      // Set participation type (first eventCategory from existing event)
-      if ((event as any).eventCategories && (event as any).eventCategories.length > 0) {
-        setSelectedParticipationType((event as any).eventCategories[0])
+      // Participation type (first eventCategory from existing event)
+      if (e.eventCategories && e.eventCategories.length > 0) {
+        setSelectedParticipationType(e.eventCategories[0])
       }
 
       setPerformers(
-        event.performers?.length
-          ? event.performers.map((p: any) => ({
+        e.performers?.length
+          ? e.performers.map((p: any) => ({
               name: p.name || '',
               type: p.type || '',
               bio: p.bio || '',
@@ -319,8 +428,8 @@ const EventsEdit = () => {
       )
 
       setOrganizers(
-        event.organizers?.length
-          ? event.organizers.map((o: any) => ({
+        e.organizers?.length
+          ? e.organizers.map((o: any) => ({
               name: o.name || '',
               email: o.email || '',
               phone: o.phone || '',
@@ -335,149 +444,69 @@ const EventsEdit = () => {
     }
   }, [event, reset])
 
-  const showMessage = (msg: string, type: 'success' | 'danger' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
-  }
-
-  // Performers
-  const [performers, setPerformers] = useState<any[]>([{ name: '', type: '', bio: '', image: null, imagePreview: '', existingImage: '' }])
-  const addPerformer = () => setPerformers([...performers, { name: '', type: '', bio: '', image: null, imagePreview: '', existingImage: '' }])
-  
-  const handlePerformerChange = (index: number, field: string, value: any) => {
-    const updated = [...performers]
-    if (field === 'image' && value) {
-      // Create preview for new image
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        updated[index] = { ...updated[index], image: value, imagePreview: reader.result as string }
-        setPerformers([...updated])
-      }
-      reader.readAsDataURL(value)
-    } else {
-      updated[index] = { ...updated[index], [field]: value }
-      setPerformers(updated)
-    }
-  }
-
-  // Organizers
-  const [organizers, setOrganizers] = useState<any[]>([{ name: '', email: '', phone: '', logo: null, logoPreview: '', existingLogo: '' }])
-  const addOrganizers = () => setOrganizers([...organizers, { name: '', email: '', phone: '', logo: null, logoPreview: '', existingLogo: '' }])
-  
-  const handleOrganizerChange = (index: number, field: string, value: any) => {
-    const updated = [...organizers]
-    if (field === 'logo' && value) {
-      // Create preview for new logo
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        updated[index] = { ...updated[index], logo: value, logoPreview: reader.result as string }
-        setOrganizers([...updated])
-      }
-      reader.readAsDataURL(value)
-    } else {
-      updated[index] = { ...updated[index], [field]: value }
-      setOrganizers(updated)
-    }
-  }
-
   const onSubmit = async (values: FormValues) => {
     if (!eventId) return
 
     try {
-      setUploadProgress(0)
-      
-      // Upload horizontal poster image if changed
+      setIsSubmitting(true)
+      setUploadProgress(10)
+
+      // Horizontal poster (only if changed). A failed upload stops the update.
       let posterImageUrl = existingPosterUrl
       if (poster) {
         setIsUploadingPoster(true)
         setUploadStatus('Uploading horizontal poster...')
-        setUploadProgress(10)
-        try {
-          posterImageUrl = await uploadSingle(poster).unwrap()
-        } catch (uploadErr) {
-          console.warn('Poster upload failed, using existing URL')
-        }
+        posterImageUrl = await uploadSingle(poster).unwrap()
         setIsUploadingPoster(false)
-        setUploadProgress(20)
       }
+      setUploadProgress(25)
 
-      // Upload vertical poster if changed
+      // Vertical poster (only if changed)
       let verticalPosterUrl = existingVerticalPosterUrl
       if (verticalPoster) {
         setIsUploadingVerticalPoster(true)
         setUploadStatus('Uploading vertical poster...')
-        try {
-          verticalPosterUrl = await uploadSingle(verticalPoster).unwrap()
-        } catch (uploadErr) {
-          console.warn('Vertical poster upload failed, using existing URL')
-        }
+        verticalPosterUrl = await uploadSingle(verticalPoster).unwrap()
         setIsUploadingVerticalPoster(false)
-        setUploadProgress(30)
       }
+      setUploadProgress(40)
 
-      setUploadProgress(60)
       setUploadStatus('Uploading performer images...')
-
-      // Upload performer images if new files are selected
       const uploadedPerformers = await Promise.all(
-        performers.filter(p => p.name.trim() !== '').map(async (p) => {
-          let imageUrl = p.existingImage || ''
-          if (p.image) {
-            try {
-              imageUrl = await uploadSingle(p.image).unwrap()
-            } catch (uploadErr) {
-              console.warn('Performer image upload failed, using existing')
-            }
-          }
-          return {
+        performers
+          .filter((p) => p.name.trim() !== '')
+          .map(async (p) => ({
             name: p.name,
             type: p.type,
             bio: p.bio,
-            image: imageUrl,
-          }
-        })
+            image: p.image ? await uploadSingle(p.image).unwrap() : p.existingImage || '',
+          })),
       )
+      setUploadProgress(60)
 
-      setUploadProgress(70)
       setUploadStatus('Uploading organizer logos...')
-
-      // Upload organizer logos if new files are selected
       const uploadedOrganizers = await Promise.all(
-        organizers.filter(o => o.name.trim() !== '').map(async (o) => {
-          let logoUrl = o.existingLogo || ''
-          if (o.logo) {
-            try {
-              logoUrl = await uploadSingle(o.logo).unwrap()
-            } catch (uploadErr) {
-              console.warn('Organizer logo upload failed, using existing')
-            }
-          }
-          return {
+        organizers
+          .filter((o) => o.name.trim() !== '')
+          .map(async (o) => ({
             name: o.name,
             email: o.email,
             phone: o.phone,
-            logo: logoUrl,
-          }
-        })
+            logo: o.logo ? await uploadSingle(o.logo).unwrap() : o.existingLogo || '',
+          })),
       )
-
       setUploadProgress(80)
       setUploadStatus('Updating event...')
 
       // Find categoryId from selected category name
       const selectedCat = eventCategories.find((cat: IEventCategory) => cat.name === values.category)
 
-      // Filter out empty seat types
-      const validSeatTypes = seatTypes.filter(st => st.name.trim() !== '' && st.totalSeats > 0)
-
-      // Filter out empty event passes
-      const validEventPasses = eventPasses.filter(
-        ep => ep.name.trim() !== '' && ep.totalPasses > 0,
-      )
+      const validSeatTypes = seatTypes.filter((st) => st.name.trim() !== '' && st.totalSeats > 0)
+      const validEventPasses = eventPasses.filter((ep) => ep.name.trim() !== '' && ep.totalPasses > 0)
 
       const payload: any = {
         title: values.title,
+        shortDesc: values.shortDesc || '',
         description: values.description,
         eventType: values.eventType,
         category: values.category,
@@ -509,16 +538,17 @@ const EventsEdit = () => {
         verticalPoster: verticalPosterUrl,
         performers: uploadedPerformers,
         organizers: uploadedOrganizers,
-        homeSection: values.homeSection || '',
+        // Home page placement ("" -> backend converts to null; old enum strings are dropped)
+        homeSection: idOf(values.homeSection),
+        homeSectionTitle: idOf(values.homeSectionTitle),
+        sectionType: values.sectionType || 'vertical',
+        order: Number(values.order) || 0,
+        homeBanner: !!values.homeBanner,
       }
 
       // Only include video fields if they have values (prevent accidental wiping)
-      if (videoUrl) {
-        payload.videoUrl = videoUrl
-      }
-      if (cloudflareVideoUid) {
-        payload.cloudflareVideoUid = cloudflareVideoUid
-      }
+      if (videoUrl) payload.videoUrl = videoUrl
+      if (cloudflareVideoUid) payload.cloudflareVideoUid = cloudflareVideoUid
 
       setUploadProgress(90)
       await updateEvent({ id: eventId, data: payload as any }).unwrap()
@@ -526,29 +556,34 @@ const EventsEdit = () => {
       setUploadProgress(100)
       setUploadStatus('')
       showMessage('Event updated successfully!', 'success')
-      
+
       setTimeout(() => {
         router.push('/events/events-list')
-      }, 2000)
+      }, 1500)
     } catch (err: any) {
       console.error(err)
       setUploadStatus('')
       setUploadProgress(0)
-      const errorMsg = err?.data?.message || 'Failed to update event'
-      showMessage(errorMsg, 'danger')
+      setIsUploadingPoster(false)
+      setIsUploadingVerticalPoster(false)
+      showMessage(err?.data?.message || 'Failed to update event', 'danger')
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  // Handle form validation errors
-  const onError = (formErrors: any) => {
-    const firstError = Object.values(formErrors)[0] as any
-    if (firstError?.message) {
-      showMessage(firstError.message, 'danger')
-    }
+  // On validation error: jump to the first tab that has an error
+  const onInvalid = (errs: any) => {
+    const firstBad = TABS.find((t) => t.fields.some((f) => errs[f]))
+    if (firstBad) setActiveTab(firstBad.key)
+    const first = Object.values(errs)[0] as any
+    showMessage(first?.message || 'Please fix the highlighted fields', 'danger')
   }
 
-  // Check if any upload is in progress
-  const isUploading = isUploadingPoster || isLoading
+  const isUploading = isSubmitting || isLoading
+  const tabIndex = TABS.findIndex((t) => t.key === activeTab)
+  // Hidden tabs stay mounted so state is never lost
+  const panel = (key: string) => (activeTab === key ? 'ev-panel' : 'd-none')
 
   // Loading state
   if (isFetching) {
@@ -574,123 +609,70 @@ const EventsEdit = () => {
 
   return (
     <>
-      <form ref={formRef} onSubmit={handleSubmit(onSubmit, onError)}>
-        <Container>
-          {/* Basic Details */}
-          <Card>
-            <CardHeader>
-              <CardTitle as="h4">Basic Details</CardTitle>
-            </CardHeader>
-            <CardBody>
-              <Row>
-                {/* Horizontal Poster Upload */}
-                <Col lg={6}>
-                  <label className="form-label">Horizontal Poster</label>
+      <form className="ev-form" onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate>
+        <div className="container">
+          {/* ===== Tabs ===== */}
+          <nav className="ev-tabs" role="tablist">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.key}
+                className={`ev-tab ${activeTab === t.key ? 'active' : ''}`}
+                onClick={() => setActiveTab(t.key)}>
+                <span>{t.icon}</span>
+                {t.label}
+                {tabHasError(t.fields) && <span className="ev-dot" />}
+              </button>
+            ))}
+          </nav>
+
+          {/* ================= BASIC INFO ================= */}
+          <div className={panel('basic')}>
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">Event details</h5>
+                  <p className="ev-card-sub">What attendees see first</p>
+                </div>
+              </div>
+              <Row className="g-3">
+                <Col lg={12}>
+                  <label className="form-label">Event name *</label>
+                  <input type="text" {...register('title')} className={`form-control ${inv('title')}`} />
+                  {errors.title && <small className="ev-error">{errors.title.message}</small>}
+                </Col>
+
+                <Col lg={12}>
+                  <label className="form-label">
+                    Short description <span className="ev-counter">{shortDescLength}/300</span>
+                  </label>
                   <input
-                    type="file"
-                    className="form-control"
-                    accept="image/*"
-                    onChange={(e) => handlePosterChange(e.target.files?.[0] || null)}
+                    type="text"
+                    maxLength={300}
+                    {...register('shortDesc')}
+                    className={`form-control ${inv('shortDesc')}`}
+                    placeholder="One line shown on cards"
                   />
-                  {isUploadingPoster && <small className="text-muted">Uploading...</small>}
-                  {posterPreview && (
-                    <div className="mt-2">
-                      <img 
-                        src={posterPreview} 
-                        alt="poster preview" 
-                        width={100} 
-                        height={100} 
-                        style={{ objectFit: 'cover', borderRadius: '8px' }}
-                        onError={(e) => { (e.target as HTMLImageElement).src = 'https://res.cloudinary.com/drulco0au/image/upload/v1770982075/ss_ldwhjh.png' }}
-                      />
-                    </div>
-                  )}
+                  {errors.shortDesc && <small className="ev-error">{errors.shortDesc.message}</small>}
                 </Col>
 
-                {/* Vertical Poster Upload */}
-                <Col lg={6}>
-                  <label className="form-label">Vertical Poster</label>
-                  <input
-                    type="file"
-                    className="form-control"
-                    accept="image/*"
-                    onChange={(e) => setVerticalPoster(e.target.files?.[0] || null)}
-                  />
-                  {isUploadingVerticalPoster && <small className="text-muted">Uploading...</small>}
-                  {existingVerticalPosterUrl && !verticalPoster && (
-                    <div className="mt-2">
-                      <img
-                        src={existingVerticalPosterUrl}
-                        alt="vertical poster preview"
-                        width={80}
-                        height={120}
-                        style={{ objectFit: 'cover', borderRadius: '8px' }}
-                        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
-                      />
-                    </div>
-                  )}
-                </Col>
-
-                <Col lg={6}>
-                  <label className="form-label">Event Name *</label>
-                  <input 
-                    type="text" 
-                    {...register('title')} 
-                    className={`form-control ${errors.title ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.title && <div className="invalid-feedback">{errors.title.message}</div>}
-                </Col>
-
-                {/* Event Video Upload */}
-                <Col lg={12} className="mt-3">
-                  <Card className="border-2 border-dashed">
-                    <CardBody>
-                      <h6 className="mb-3">🎬 Event Trailer Video (Cloudflare Stream)</h6>
-                      {videoUrl && (
-                        <div className="mb-3 p-2 bg-light rounded">
-                          <small className="text-success">✅ Current video: {videoUrl.substring(0, 60)}...</small>
-                        </div>
-                      )}
-                      <CloudflareVideoUploader
-                        onUploadComplete={(uid: string, url: string) => {
-                          setVideoUrl(url)
-                          setCloudflareVideoUid(uid)
-                        }}
-                        uploadType="trailer"
-                        existingUid={cloudflareVideoUid}
-                      />
-                    </CardBody>
-                  </Card>
-                </Col>
-
-                <Col lg={12} className="mt-3">
+                <Col lg={12}>
                   <label className="form-label">Description *</label>
-                  <textarea 
-                    {...register('description')} 
-                    className={`form-control ${errors.description ? 'is-invalid' : ''}`} 
-                    rows={3} 
-                  />
-                  {errors.description && <div className="invalid-feedback">{errors.description.message}</div>}
+                  <textarea {...register('description')} className={`form-control ${inv('description')}`} rows={4} />
+                  {errors.description && <small className="ev-error">{errors.description.message}</small>}
                 </Col>
 
                 {/* Event Type (admin-managed via Events → Event Types CRUD) */}
-                <Col lg={6} className="mt-3">
-                  <label className="form-label">Event Type *</label>
-                  <select
-                    {...register('eventType')}
-                    className={`form-select ${errors.eventType ? 'is-invalid' : ''}`}
-                    disabled={eventTypesLoading}
-                  >
-                    <option value="">
-                      {eventTypesLoading ? 'Loading...' : '-- Select --'}
-                    </option>
-                    {/* Preserve the saved event type value even if it was later deactivated/removed */}
-                    {watch('eventType') &&
-                      !eventTypes.some((et) => et.title === watch('eventType')) && (
-                        <option value={watch('eventType')}>
-                          {watch('eventType')} (current)
-                        </option>
-                      )}
+                <Col lg={6}>
+                  <label className="form-label">Event type *</label>
+                  <select {...register('eventType')} className={`form-select ${inv('eventType')}`} disabled={eventTypesLoading}>
+                    <option value="">{eventTypesLoading ? 'Loading...' : '-- Select --'}</option>
+                    {/* Keep the saved value even if it was later deactivated/removed */}
+                    {watch('eventType') && !eventTypes.some((et) => et.title === watch('eventType')) && (
+                      <option value={watch('eventType')}>{watch('eventType')} (current)</option>
+                    )}
                     {eventTypes.map((et) => (
                       <option key={et._id} value={et.title}>
                         {et.title}
@@ -698,16 +680,16 @@ const EventsEdit = () => {
                     ))}
                   </select>
                   {eventTypes.length === 0 && !eventTypesLoading && (
-                    <small className="text-muted d-block mt-1">
+                    <small className="ev-hint">
                       No event types found. Admin can add them in <strong>Events → Event Types</strong>.
                     </small>
                   )}
-                  {errors.eventType && <div className="invalid-feedback">{errors.eventType.message}</div>}
+                  {errors.eventType && <small className="ev-error">{errors.eventType.message}</small>}
                 </Col>
 
-                <Col lg={6} className="mt-3">
+                <Col lg={6}>
                   <label className="form-label">Category *</label>
-                  <select {...register('category')} className={`form-select ${errors.category ? 'is-invalid' : ''}`}>
+                  <select {...register('category')} className={`form-select ${inv('category')}`}>
                     <option value="">-- Select Category --</option>
                     {categoriesLoading ? (
                       <option disabled>Loading categories...</option>
@@ -719,676 +701,691 @@ const EventsEdit = () => {
                       ))
                     )}
                   </select>
-                  {errors.category && <div className="invalid-feedback">{errors.category.message}</div>}
+                  {errors.category && <small className="ev-error">{errors.category.message}</small>}
                 </Col>
 
-                <Col lg={6} className="mt-3">
+                <Col lg={6}>
                   <label className="form-label">Language *</label>
-                  <select {...register('eventLanguage')} className={`form-select ${errors.eventLanguage ? 'is-invalid' : ''}`}>
-                    <option value="English">English</option>
-                    <option value="Hindi">Hindi</option>
-                    <option value="Telugu">Telugu</option>
-                    <option value="Malayalam">Malayalam</option>
-                    <option value="Tamil">Tamil</option>
-                    <option value="Kannada">Kannada</option>
-                    <option value="Bengali">Bengali</option>
-                    <option value="Marathi">Marathi</option>
-                    <option value="Gujarati">Gujarati</option>
-                    <option value="Punjabi">Punjabi</option>
-                    <option value="Urdu">Urdu</option>
-                    <option value="Odia">Odia</option>
-                    <option value="Assamese">Assamese</option>
-                    <option value="Multilingual">Multilingual</option>
-                    <option value="Other">Other</option>
+                  <select {...register('eventLanguage')} className={`form-select ${inv('eventLanguage')}`}>
+                    {LANGUAGES.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
+                      </option>
+                    ))}
                   </select>
-                  {errors.eventLanguage && <div className="invalid-feedback">{errors.eventLanguage.message}</div>}
+                  {errors.eventLanguage && <small className="ev-error">{errors.eventLanguage.message}</small>}
                 </Col>
 
-                {/* Dates and Times */}
-                <Col lg={3} className="mt-3">
-                  <label className="form-label">Start Date *</label>
-                  <input 
-                    type="date" 
-                    {...register('startDate')} 
-                    className={`form-control ${errors.startDate ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.startDate && <div className="invalid-feedback">{errors.startDate.message}</div>}
-                </Col>
-                <Col lg={3} className="mt-3">
-                  <label className="form-label">End Date *</label>
-                  <input 
-                    type="date" 
-                    {...register('endDate')} 
-                    className={`form-control ${errors.endDate ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.endDate && <div className="invalid-feedback">{errors.endDate.message}</div>}
-                </Col>
-                <Col lg={3} className="mt-3">
-                  <label className="form-label">Start Time *</label>
-                  <input 
-                    type="time" 
-                    {...register('startTime')} 
-                    className={`form-control ${errors.startTime ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.startTime && <div className="invalid-feedback">{errors.startTime.message}</div>}
-                </Col>
-                <Col lg={3} className="mt-3">
-                  <label className="form-label">End Time *</label>
-                  <input 
-                    type="time" 
-                    {...register('endTime')} 
-                    className={`form-control ${errors.endTime ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.endTime && <div className="invalid-feedback">{errors.endTime.message}</div>}
-                </Col>
-
-                {/* Status */}
-                <Col lg={6} className="mt-3">
+                <Col lg={6}>
                   <label className="form-label">Status *</label>
-                  <select {...register('status')} className={`form-select ${errors.status ? 'is-invalid' : ''}`}>
+                  <select {...register('status')} className={`form-select ${inv('status')}`}>
                     <option value="">-- Select --</option>
                     <option value="upcoming">Upcoming</option>
                     <option value="ongoing">Ongoing</option>
                     <option value="completed">Completed</option>
                     <option value="cancelled">Cancelled</option>
                   </select>
-                  {errors.status && <div className="invalid-feedback">{errors.status.message}</div>}
-                </Col>
-
-                {/* Home Section */}
-                <Col lg={6} className="mt-3">
-                  <label className="form-label">Home Page Section</label>
-                  <select {...register('homeSection')} className="form-select">
-                    <option value="">-- Not Featured on Home --</option>
-                    <option value="trending_events">Trending Events</option>
-                    <option value="celebrity_events">Celebrity Events</option>
-                    <option value="exclusive_invite_only">Exclusive / Invite Only</option>
-                    <option value="near_you">Near You</option>
-                  </select>
-                  <small className="text-muted">Select a section to feature this event on the home page</small>
+                  {errors.status && <small className="ev-error">{errors.status.message}</small>}
                 </Col>
               </Row>
-            </CardBody>
-          </Card>
+            </section>
+          </div>
 
-          {/* Location */}
-          <Card className="mt-4">
-            <CardHeader>
-              <CardTitle as="h4">Location</CardTitle>
-            </CardHeader>
-            <CardBody>
-              <Row>
+          {/* ================= MEDIA ================= */}
+          <div className={panel('media')}>
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">Posters</h5>
+                  <p className="ev-card-sub">Leave empty to keep the current poster</p>
+                </div>
+              </div>
+              <Row className="g-3">
+                <Col md={6}>
+                  <label className="form-label">Horizontal poster</label>
+                  <input type="file" className="form-control" accept="image/*" onChange={(e) => handlePosterChange(e.target.files?.[0] || null)} />
+                  {isUploadingPoster && <small className="ev-hint">Uploading...</small>}
+                  {posterPreview && (
+                    <div className="mt-2">
+                      <img
+                        src={posterPreview}
+                        alt="poster preview"
+                        width={160}
+                        height={90}
+                        style={{ objectFit: 'cover', borderRadius: 10 }}
+                        onError={(e) => {
+                          ;(e.target as HTMLImageElement).src = FALLBACK_IMG
+                        }}
+                      />
+                    </div>
+                  )}
+                </Col>
+                <Col md={6}>
+                  <label className="form-label">Vertical poster</label>
+                  <input type="file" className="form-control" accept="image/*" onChange={(e) => setVerticalPoster(e.target.files?.[0] || null)} />
+                  {isUploadingVerticalPoster && <small className="ev-hint">Uploading...</small>}
+                  {verticalPoster && <span className="ev-chip mt-2">✓ {verticalPoster.name}</span>}
+                  {existingVerticalPosterUrl && !verticalPoster && (
+                    <div className="mt-2">
+                      <img
+                        src={existingVerticalPosterUrl}
+                        alt="vertical poster preview"
+                        width={80}
+                        height={120}
+                        style={{ objectFit: 'cover', borderRadius: 10 }}
+                        onError={(e) => {
+                          ;(e.target as HTMLImageElement).style.display = 'none'
+                        }}
+                      />
+                    </div>
+                  )}
+                </Col>
+              </Row>
+            </section>
+
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">🎬 Event trailer video</h5>
+                  <p className="ev-card-sub">Optional, uploaded to Cloudflare Stream</p>
+                </div>
+              </div>
+              {videoUrl && <span className="ev-chip mb-3">✓ Current video: {videoUrl.substring(0, 50)}...</span>}
+              <CloudflareVideoUploader
+                onUploadComplete={(uid: string, url: string) => {
+                  setVideoUrl(url)
+                  setCloudflareVideoUid(uid)
+                }}
+                uploadType="trailer"
+                existingUid={cloudflareVideoUid}
+              />
+            </section>
+          </div>
+
+          {/* ================= DATE & VENUE ================= */}
+          <div className={panel('when')}>
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h5 className="ev-card-title">Date and time</h5>
+              </div>
+              <Row className="g-3">
+                <Col md={3} sm={6}>
+                  <label className="form-label">Start date *</label>
+                  <input type="date" {...register('startDate')} className={`form-control ${inv('startDate')}`} />
+                  {errors.startDate && <small className="ev-error">{errors.startDate.message}</small>}
+                </Col>
+                <Col md={3} sm={6}>
+                  <label className="form-label">End date *</label>
+                  <input type="date" {...register('endDate')} min={watch('startDate') || undefined} className={`form-control ${inv('endDate')}`} />
+                  {errors.endDate && <small className="ev-error">{errors.endDate.message}</small>}
+                </Col>
+                <Col md={3} sm={6}>
+                  <label className="form-label">Start time *</label>
+                  <input type="time" {...register('startTime')} className={`form-control ${inv('startTime')}`} />
+                  {errors.startTime && <small className="ev-error">{errors.startTime.message}</small>}
+                </Col>
+                <Col md={3} sm={6}>
+                  <label className="form-label">End time *</label>
+                  <input type="time" {...register('endTime')} className={`form-control ${inv('endTime')}`} />
+                  {errors.endTime && <small className="ev-error">{errors.endTime.message}</small>}
+                </Col>
+              </Row>
+            </section>
+
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h5 className="ev-card-title">Venue</h5>
+              </div>
+              <Row className="g-3">
                 <Col lg={6}>
-                  <label className="form-label">Venue Name *</label>
-                  <input 
-                    type="text" 
-                    {...register('venueName')} 
-                    className={`form-control ${errors.venueName ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.venueName && <div className="invalid-feedback">{errors.venueName.message}</div>}
+                  <label className="form-label">Venue name *</label>
+                  <input type="text" {...register('venueName')} className={`form-control ${inv('venueName')}`} />
+                  {errors.venueName && <small className="ev-error">{errors.venueName.message}</small>}
                 </Col>
                 <Col lg={6}>
                   <label className="form-label">Address *</label>
-                  <input 
-                    type="text" 
-                    {...register('address')} 
-                    className={`form-control ${errors.address ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.address && <div className="invalid-feedback">{errors.address.message}</div>}
+                  <input type="text" {...register('address')} className={`form-control ${inv('address')}`} />
+                  {errors.address && <small className="ev-error">{errors.address.message}</small>}
                 </Col>
-                <Col lg={4} className="mt-3">
+                <Col lg={4}>
                   <label className="form-label">City *</label>
-                  <input 
-                    type="text" 
-                    {...register('city')} 
-                    className={`form-control ${errors.city ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.city && <div className="invalid-feedback">{errors.city.message}</div>}
+                  <input type="text" {...register('city')} className={`form-control ${inv('city')}`} />
+                  {errors.city && <small className="ev-error">{errors.city.message}</small>}
                 </Col>
-                <Col lg={4} className="mt-3">
+                <Col lg={4}>
                   <label className="form-label">State *</label>
-                  <input 
-                    type="text" 
-                    {...register('state')} 
-                    className={`form-control ${errors.state ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.state && <div className="invalid-feedback">{errors.state.message}</div>}
+                  <input type="text" {...register('state')} className={`form-control ${inv('state')}`} />
+                  {errors.state && <small className="ev-error">{errors.state.message}</small>}
                 </Col>
-                <Col lg={4} className="mt-3">
-                  <label className="form-label">Postal Code *</label>
-                  <input 
-                    type="text" 
-                    {...register('postalCode')} 
-                    className={`form-control ${errors.postalCode ? 'is-invalid' : ''}`} 
-                  />
-                  {errors.postalCode && <div className="invalid-feedback">{errors.postalCode.message}</div>}
+                <Col lg={4}>
+                  <label className="form-label">Postal code *</label>
+                  <input type="text" {...register('postalCode')} className={`form-control ${inv('postalCode')}`} />
+                  {errors.postalCode && <small className="ev-error">{errors.postalCode.message}</small>}
                 </Col>
               </Row>
-            </CardBody>
-          </Card>
+            </section>
+          </div>
 
-          {/* Tickets */}
-          <Card className="mt-4">
-            <CardHeader>
-              <CardTitle as="h4">Tickets</CardTitle>
-            </CardHeader>
-            <CardBody>
-              <Row>
-                <Col lg={3}>
-                  <label className="form-label">Base Ticket Price *</label>
-                  <input 
-                    type="number" 
-                    {...register('ticketPrice')} 
-                    className={`form-control ${errors.ticketPrice ? 'is-invalid' : ''}`} 
-                    placeholder="0" 
-                  />
-                  {errors.ticketPrice && <div className="invalid-feedback">{errors.ticketPrice.message}</div>}
+          {/* ================= TICKETS ================= */}
+          <div className={panel('tickets')}>
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h5 className="ev-card-title">Ticket basics</h5>
+              </div>
+              <Row className="g-3">
+                <Col md={3} sm={6}>
+                  <label className="form-label">Base ticket price *</label>
+                  <input type="number" {...register('ticketPrice')} className={`form-control ${inv('ticketPrice')}`} placeholder="0" />
+                  {errors.ticketPrice && <small className="ev-error">{errors.ticketPrice.message}</small>}
                 </Col>
-                <Col lg={3}>
-                  <label className="form-label">Total Seats *</label>
-                  <input 
-                    type="number" 
-                    {...register('totalSeats')} 
-                    className={`form-control ${errors.totalSeats ? 'is-invalid' : ''}`} 
-                    placeholder="100" 
-                  />
-                  {errors.totalSeats && <div className="invalid-feedback">{errors.totalSeats.message}</div>}
+                <Col md={3} sm={6}>
+                  <label className="form-label">Total seats *</label>
+                  <input type="number" {...register('totalSeats')} className={`form-control ${inv('totalSeats')}`} placeholder="100" />
+                  {errors.totalSeats && <small className="ev-error">{errors.totalSeats.message}</small>}
                 </Col>
-                <Col lg={3}>
-                  <label className="form-label">Available Seats *</label>
-                  <input 
-                    type="number" 
-                    {...register('availableSeats')} 
-                    className={`form-control ${errors.availableSeats ? 'is-invalid' : ''}`} 
-                    placeholder="100" 
-                  />
-                  {errors.availableSeats && <div className="invalid-feedback">{errors.availableSeats.message}</div>}
+                <Col md={3} sm={6}>
+                  <label className="form-label">Available seats *</label>
+                  <input type="number" {...register('availableSeats')} className={`form-control ${inv('availableSeats')}`} placeholder="100" />
+                  {errors.availableSeats && <small className="ev-error">{errors.availableSeats.message}</small>}
                 </Col>
-                <Col lg={3}>
-                  <label className="form-label">Max Tickets/Person</label>
-                  <input type="number" {...register('maxTicketsPerPerson')} className="form-control" />
+                <Col md={3} sm={6}>
+                  <label className="form-label">Max tickets per person</label>
+                  <input type="number" {...register('maxTicketsPerPerson')} className={`form-control ${inv('maxTicketsPerPerson')}`} />
+                  {errors.maxTicketsPerPerson && <small className="ev-error">{errors.maxTicketsPerPerson.message}</small>}
                 </Col>
               </Row>
-            </CardBody>
-          </Card>
+            </section>
 
-          {/* Seat Types */}
-          <Card className="mt-4">
-            <CardHeader className="d-flex justify-content-between align-items-center">
-              <CardTitle as="h4">Seat Types (VIP, VVIP, Normal, etc.)</CardTitle>
-              <button type="button" className="btn btn-sm btn-outline-primary" onClick={addSeatType}>
-                + Add Seat Type
-              </button>
-            </CardHeader>
-            <CardBody>
-              <p className="text-muted mb-3">
-                <small>Configure different seat types with their prices. Leave empty if you only have one ticket price.</small>
-              </p>
+            {/* Seat Types */}
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">Seat types</h5>
+                  <p className="ev-card-sub">VIP, VVIP, Normal, etc. Skip if you only have one ticket price.</p>
+                </div>
+                <button type="button" className="ev-btn-add" onClick={addSeatType}>
+                  + Add seat type
+                </button>
+              </div>
               {seatTypes.map((seatType, index) => (
-                <Row key={`seatType-${index}`} className="align-items-end mb-3">
-                  <Col lg={3}>
-                    <label className="form-label">Seat Type Name</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={seatType.name}
-                      onChange={(e) => handleSeatTypeChange(index, 'name', e.target.value)}
-                      placeholder="e.g. VIP, VVIP, Normal"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Price</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={seatType.price}
-                      onChange={(e) => handleSeatTypeChange(index, 'price', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Total Seats</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={seatType.totalSeats}
-                      onChange={(e) => handleSeatTypeChange(index, 'totalSeats', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Available Seats</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={seatType.availableSeats}
-                      onChange={(e) => handleSeatTypeChange(index, 'availableSeats', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={1}>
-                    {seatTypes.length > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-outline-danger w-100"
-                        onClick={() => removeSeatType(index)}
-                      >
+                <div className="ev-row-card" key={`seatType-${index}`}>
+                  <Row className="g-3 align-items-end">
+                    <Col lg={4} md={6}>
+                      <label className="form-label">Name</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={seatType.name}
+                        onChange={(e) => handleSeatTypeChange(index, 'name', e.target.value)}
+                        placeholder="e.g. VIP, VVIP, Normal"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Price</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={seatType.price}
+                        onChange={(e) => handleSeatTypeChange(index, 'price', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Total seats</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={seatType.totalSeats}
+                        onChange={(e) => handleSeatTypeChange(index, 'totalSeats', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={3} md={6} sm={6}>
+                      <label className="form-label">Available seats</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={seatType.availableSeats}
+                        onChange={(e) => handleSeatTypeChange(index, 'availableSeats', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={1} md={6} sm={6}>
+                      {seatTypes.length > 1 && (
+                        <button type="button" className="ev-btn-remove" onClick={() => removeSeatType(index)} aria-label="Remove seat type">
+                          ✕
+                        </button>
+                      )}
+                    </Col>
+                  </Row>
+                </div>
+              ))}
+            </section>
+
+            {/* Event Passes - Multi-day access */}
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">🎟️ Event passes (multi-day access)</h5>
+                  <p className="ev-card-sub">Optional. A pass grants access to all days. Add tiers like Silver, Gold, Platinum.</p>
+                </div>
+                <button type="button" className="ev-btn-add" onClick={addEventPass}>
+                  + Add pass
+                </button>
+              </div>
+              {eventPasses.length === 0 && <p className="ev-card-sub mb-0">No passes yet. Leave empty if this event has no multi-day passes.</p>}
+              {eventPasses.map((pass, index) => (
+                <div className="ev-row-card" key={`eventPass-${index}`}>
+                  <Row className="g-3 align-items-end">
+                    <Col lg={3} md={6}>
+                      <label className="form-label">Pass name</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={pass.name}
+                        onChange={(e) => handleEventPassChange(index, 'name', e.target.value)}
+                        placeholder="e.g. Gold Pass, Season Pass"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Price</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={pass.price}
+                        onChange={(e) => handleEventPassChange(index, 'price', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Total passes</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={pass.totalPasses}
+                        onChange={(e) => handleEventPassChange(index, 'totalPasses', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Available</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={pass.availablePasses}
+                        onChange={(e) => handleEventPassChange(index, 'availablePasses', e.target.value)}
+                        placeholder="0"
+                      />
+                    </Col>
+                    <Col lg={2} md={3} sm={6}>
+                      <label className="form-label">Max / person</label>
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={pass.maxPassesPerPerson}
+                        onChange={(e) => handleEventPassChange(index, 'maxPassesPerPerson', e.target.value)}
+                        placeholder="5"
+                      />
+                    </Col>
+                    <Col lg={1}>
+                      <button type="button" className="ev-btn-remove" onClick={() => removeEventPass(index)} aria-label="Remove pass">
                         ✕
                       </button>
-                    )}
-                  </Col>
-                </Row>
+                    </Col>
+                    <Col lg={6}>
+                      <label className="form-label d-block">Perks</label>
+                      <div className="d-flex gap-4 flex-wrap">
+                        <div className="form-check form-switch">
+                          <input
+                            className="form-check-input"
+                            type="checkbox"
+                            id={`pass-food-edit-${index}`}
+                            checked={!!pass.foodIncluded}
+                            onChange={(e) => handleEventPassChange(index, 'foodIncluded', e.target.checked)}
+                          />
+                          <label className="form-check-label" htmlFor={`pass-food-edit-${index}`}>
+                            🍽️ Food included
+                          </label>
+                        </div>
+                        <div className="form-check form-switch">
+                          <input
+                            className="form-check-input"
+                            type="checkbox"
+                            id={`pass-parking-edit-${index}`}
+                            checked={!!pass.parkingAvailable}
+                            onChange={(e) => handleEventPassChange(index, 'parkingAvailable', e.target.checked)}
+                          />
+                          <label className="form-check-label" htmlFor={`pass-parking-edit-${index}`}>
+                            🅿️ Parking available
+                          </label>
+                        </div>
+                      </div>
+                    </Col>
+                    <Col lg={6}>
+                      <label className="form-label">Description (optional)</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={pass.description}
+                        onChange={(e) => handleEventPassChange(index, 'description', e.target.value)}
+                        placeholder="e.g. Access to all 3 days, lounge entry, free parking"
+                      />
+                    </Col>
+                  </Row>
+                </div>
               ))}
-            </CardBody>
-          </Card>
+            </section>
 
-          {/* Event Passes - Multi-day access */}
-          <Card className="mt-4">
-            <CardHeader className="d-flex justify-content-between align-items-center">
-              <div>
-                <CardTitle as="h4">🎟️ Event Passes (Multi-day Access)</CardTitle>
-                <small className="text-muted">
-                  Optional. A pass grants access to <strong>all days</strong> of the event. Add multiple
-                  tiers (e.g. Silver, Gold, Platinum) each with their own price and stock.
-                </small>
+            {/* Participation Type */}
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">Participation type</h5>
+                  <p className="ev-card-sub">Managed by admin in Events → Participation Types</p>
+                </div>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-primary"
-                onClick={addEventPass}
-              >
-                + Add Event Pass
-              </button>
-            </CardHeader>
-            <CardBody>
-              {eventPasses.length === 0 && (
-                <p className="text-muted mb-0">
-                  <small>
-                    No passes configured. Leave empty if this event does not offer multi-day passes.
-                  </small>
-                </p>
-              )}
-              {eventPasses.map((pass, index) => (
-                <Row key={`eventPass-${index}`} className="align-items-end mb-3">
-                  <Col lg={3}>
-                    <label className="form-label">Pass Name</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={pass.name}
-                      onChange={(e) => handleEventPassChange(index, 'name', e.target.value)}
-                      placeholder="e.g. Gold Pass, Season Pass"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Price</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={pass.price}
-                      onChange={(e) => handleEventPassChange(index, 'price', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Total Passes</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={pass.totalPasses}
-                      onChange={(e) => handleEventPassChange(index, 'totalPasses', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Available</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={pass.availablePasses}
-                      onChange={(e) => handleEventPassChange(index, 'availablePasses', e.target.value)}
-                      placeholder="0"
-                    />
-                  </Col>
-                  <Col lg={2}>
-                    <label className="form-label">Max / Person</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={pass.maxPassesPerPerson}
-                      onChange={(e) => handleEventPassChange(index, 'maxPassesPerPerson', e.target.value)}
-                      placeholder="5"
-                    />
-                  </Col>
-                  <Col lg={1}>
-                    <button
-                      type="button"
-                      className="btn btn-outline-danger w-100"
-                      onClick={() => removeEventPass(index)}
-                    >
-                      ✕
-                    </button>
-                  </Col>
-                  <Col lg={6} className="mt-2">
-                    <label className="form-label d-block">Perks</label>
-                    <div className="d-flex gap-3 flex-wrap">
-                      <div className="form-check form-switch">
-                        <input
-                          className="form-check-input"
-                          type="checkbox"
-                          id={`pass-food-edit-${index}`}
-                          checked={!!pass.foodIncluded}
-                          onChange={(e) =>
-                            handleEventPassChange(index, 'foodIncluded', e.target.checked)
-                          }
-                        />
-                        <label className="form-check-label" htmlFor={`pass-food-edit-${index}`}>
-                          🍽️ Food Included
-                        </label>
-                      </div>
-                      <div className="form-check form-switch">
-                        <input
-                          className="form-check-input"
-                          type="checkbox"
-                          id={`pass-parking-edit-${index}`}
-                          checked={!!pass.parkingAvailable}
-                          onChange={(e) =>
-                            handleEventPassChange(index, 'parkingAvailable', e.target.checked)
-                          }
-                        />
-                        <label className="form-check-label" htmlFor={`pass-parking-edit-${index}`}>
-                          🅿️ Parking Available
-                        </label>
-                      </div>
-                    </div>
-                  </Col>
-                  <Col lg={6} className="mt-2">
-                    <label className="form-label">Description (optional)</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={pass.description}
-                      onChange={(e) => handleEventPassChange(index, 'description', e.target.value)}
-                      placeholder="e.g. Access to all 3 days, lounge entry, free parking"
-                    />
-                  </Col>
-                </Row>
-              ))}
-            </CardBody>
-          </Card>
-
-          {/* Event Categories (Participation Types) */}
-          <Card className="mt-4">
-            <CardHeader>
-              <CardTitle as="h4">Participation Type</CardTitle>
-            </CardHeader>
-            <CardBody>
               <Row>
                 <Col lg={6}>
-                  <label className="form-label fw-medium">Participation Type</label>
                   <select
                     className="form-select"
                     value={selectedParticipationType}
                     onChange={(e) => setSelectedParticipationType(e.target.value)}
-                    disabled={participationTypesLoading}
-                  >
-                    <option value="">
-                      {participationTypesLoading ? 'Loading...' : '-- Select Participation Type --'}
-                    </option>
-                    {/* Ensure the previously-saved value is always visible even if it was later deactivated/removed */}
-                    {selectedParticipationType &&
-                      !participationTypes.some((pt) => pt.name === selectedParticipationType) && (
-                        <option value={selectedParticipationType}>
-                          {selectedParticipationType} (current)
-                        </option>
-                      )}
+                    disabled={participationTypesLoading}>
+                    <option value="">{participationTypesLoading ? 'Loading...' : '-- Select Participation Type --'}</option>
+                    {/* Keep the saved value even if it was later deactivated/removed */}
+                    {selectedParticipationType && !participationTypes.some((pt) => pt.name === selectedParticipationType) && (
+                      <option value={selectedParticipationType}>{selectedParticipationType} (current)</option>
+                    )}
                     {participationTypes.map((pt) => (
                       <option key={pt._id} value={pt.name}>
                         {pt.name}
                       </option>
                     ))}
                   </select>
-                  <small className="text-muted">
-                    {participationTypes.length === 0 && !participationTypesLoading
-                      ? 'No participation types found. Ask admin to add them in Events → Participation Types.'
-                      : 'Select the participation type for this event'}
-                  </small>
+                  {participationTypes.length === 0 && !participationTypesLoading && (
+                    <small className="ev-hint">No participation types found. Ask admin to add them in Events → Participation Types.</small>
+                  )}
                 </Col>
               </Row>
-            </CardBody>
-          </Card>
+            </section>
+          </div>
 
-          {/* Performers */}
-          <Card className="mt-4">
-            <CardHeader className="d-flex justify-content-between align-items-center">
-              <CardTitle as="h4">Performers Details</CardTitle>
-              <button type="button" className="btn btn-sm btn-outline-primary" onClick={addPerformer}>
-                + Add Performer
-              </button>
-            </CardHeader>
-
-            <CardBody>
+          {/* ================= PEOPLE ================= */}
+          <div className={panel('people')}>
+            {/* Performers */}
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h5 className="ev-card-title">Performers</h5>
+                <button type="button" className="ev-btn-add" onClick={addPerformer}>
+                  + Add performer
+                </button>
+              </div>
               {performers.map((performer, index) => (
-                <Row key={`performer-${index}`} className="align-items-end mb-3 pb-3 border-bottom">
-                  {/* Performer Image Preview */}
-                  <Col lg={2}>
-                    <label className="form-label">Image</label>
-                    {(performer.imagePreview || performer.existingImage) && (
-                      <div className="mb-2">
-                        <img
-                          src={performer.imagePreview || performer.existingImage}
-                          alt={`performer-${index}`}
-                          width={60}
-                          height={60}
-                          style={{ objectFit: 'cover', borderRadius: '50%' }}
-                          onError={(e) => { (e.target as HTMLImageElement).src = 'https://res.cloudinary.com/drulco0au/image/upload/v1770982075/ss_ldwhjh.png' }}
-                        />
-                      </div>
-                    )}
-                    <input 
-                      type="file" 
-                      className="form-control form-control-sm" 
-                      accept="image/*"
-                      onChange={(e) => handlePerformerChange(index, 'image', e.target.files?.[0] || null)} 
-                    />
-                  </Col>
-
-                  {/* Performer Name */}
-                  <Col lg={3}>
-                    <label className="form-label">Name</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={performer.name}
-                      onChange={(e) => handlePerformerChange(index, 'name', e.target.value)}
-                      placeholder="Enter performer's name"
-                    />
-                  </Col>
-
-                  {/* Performer Type */}
-                  <Col lg={2}>
-                    <label className="form-label">Type</label>
-                    <select className="form-select" value={performer.type} onChange={(e) => handlePerformerChange(index, 'type', e.target.value)}>
-                      <option value="">Select</option>
-                      <option value="artist">Artist</option>
-                      <option value="comedian">Comedian</option>
-                      <option value="band">Band</option>
-                      <option value="speaker">Speaker</option>
-                      <option value="other">Other</option>
-                    </select>
-                  </Col>
-
-                  {/* Performer Bio */}
-                  <Col lg={4}>
-                    <label className="form-label">Bio</label>
-                    <textarea
-                      className="form-control"
-                      rows={1}
-                      value={performer.bio}
-                      onChange={(e) => handlePerformerChange(index, 'bio', e.target.value)}
-                      placeholder="Enter short bio"
-                    />
-                  </Col>
-
-                  {/* Remove Button */}
-                  <Col lg={1}>
-                    {performers.length > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-outline-danger w-100"
-                        onClick={() => {
-                          const updated = [...performers]
-                          updated.splice(index, 1)
-                          setPerformers(updated)
-                        }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </Col>
-                </Row>
-              ))}
-            </CardBody>
-          </Card>
-
-          {/* Organizers */}
-          <Card className="mt-4">
-            <CardHeader className="d-flex justify-content-between align-items-center">
-              <CardTitle as="h4">Organizers Details</CardTitle>
-              <button type="button" className="btn btn-sm btn-outline-primary" onClick={addOrganizers}>
-                + Add Organizer
-              </button>
-            </CardHeader>
-
-            <CardBody>
-              {organizers.map((organizer, index) => (
-                <Row key={`organizer-${index}`} className="align-items-end mb-3 pb-3 border-bottom">
-                  {/* Organizer Logo Preview */}
-                  <Col lg={2}>
-                    <label className="form-label">Logo</label>
-                    {(organizer.logoPreview || organizer.existingLogo) && (
-                      <div className="mb-2">
-                        <img
-                          src={organizer.logoPreview || organizer.existingLogo}
-                          alt={`organizer-${index}`}
-                          width={60}
-                          height={60}
-                          style={{ objectFit: 'cover', borderRadius: '8px' }}
-                          onError={(e) => { (e.target as HTMLImageElement).src = 'https://res.cloudinary.com/drulco0au/image/upload/v1770982075/ss_ldwhjh.png' }}
-                        />
-                      </div>
-                    )}
-                    <input
-                      type="file"
-                      className="form-control form-control-sm"
-                      accept="image/*"
-                      onChange={(e) => handleOrganizerChange(index, 'logo', e.target.files?.[0] || null)}
-                    />
-                  </Col>
-
-                  {/* Organizer Name */}
-                  <Col lg={3}>
-                    <label className="form-label">Name</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={organizer.name}
-                      onChange={(e) => handleOrganizerChange(index, 'name', e.target.value)}
-                      placeholder="Enter organizer's name"
-                    />
-                  </Col>
-
-                  {/* Organizer Email */}
-                  <Col lg={3}>
-                    <label className="form-label">Email</label>
-                    <input
-                      type="email"
-                      className="form-control"
-                      value={organizer.email}
-                      onChange={(e) => handleOrganizerChange(index, 'email', e.target.value)}
-                      placeholder="Enter email"
-                    />
-                  </Col>
-
-                  {/* Organizer Phone */}
-                  <Col lg={3}>
-                    <label className="form-label">Phone</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={organizer.phone}
-                      onChange={(e) => handleOrganizerChange(index, 'phone', e.target.value)}
-                      placeholder="Enter phone number"
-                    />
-                  </Col>
-
-                  {/* Remove Button */}
-                  <Col lg={1}>
-                    {organizers.length > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-outline-danger w-100"
-                        onClick={() => {
-                          const updated = [...organizers]
-                          updated.splice(index, 1)
-                          setOrganizers(updated)
-                        }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </Col>
-                </Row>
-              ))}
-            </CardBody>
-          </Card>
-        </Container>
-
-        {/* Submit Actions */}
-        <div className="p-3 bg-light mb-3 rounded mt-4">
-          {/* Upload Progress */}
-          {isUploading && (
-            <Row className="mb-3">
-              <Col lg={12}>
-                <div className="d-flex align-items-center gap-2 mb-2">
-                  <Spinner animation="border" size="sm" variant="primary" />
-                  <span className="text-muted">{uploadStatus || 'Processing...'}</span>
+                <div className="ev-row-card" key={`performer-${index}`}>
+                  <Row className="g-3 align-items-end">
+                    <Col lg={2} md={6}>
+                      <label className="form-label">Image</label>
+                      {(performer.imagePreview || performer.existingImage) && (
+                        <div className="mb-2">
+                          <img
+                            src={performer.imagePreview || performer.existingImage}
+                            alt={`performer-${index}`}
+                            width={60}
+                            height={60}
+                            style={{ objectFit: 'cover', borderRadius: '50%' }}
+                            onError={(e) => {
+                              ;(e.target as HTMLImageElement).src = FALLBACK_IMG
+                            }}
+                          />
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        className="form-control form-control-sm"
+                        accept="image/*"
+                        onChange={(e) => handlePerformerChange(index, 'image', e.target.files?.[0] || null)}
+                      />
+                    </Col>
+                    <Col lg={3} md={6}>
+                      <label className="form-label">Name</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={performer.name}
+                        onChange={(e) => handlePerformerChange(index, 'name', e.target.value)}
+                        placeholder="Enter performer's name"
+                      />
+                    </Col>
+                    <Col lg={2} md={6}>
+                      <label className="form-label">Type</label>
+                      <select className="form-select" value={performer.type} onChange={(e) => handlePerformerChange(index, 'type', e.target.value)}>
+                        <option value="">Select</option>
+                        <option value="artist">Artist</option>
+                        <option value="comedian">Comedian</option>
+                        <option value="band">Band</option>
+                        <option value="speaker">Speaker</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </Col>
+                    <Col lg={4} md={5}>
+                      <label className="form-label">Bio</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={performer.bio}
+                        onChange={(e) => handlePerformerChange(index, 'bio', e.target.value)}
+                        placeholder="Short bio"
+                      />
+                    </Col>
+                    <Col lg={1} md={1}>
+                      {performers.length > 1 && (
+                        <button
+                          type="button"
+                          className="ev-btn-remove"
+                          aria-label="Remove performer"
+                          onClick={() => setPerformers((prev) => prev.filter((_, i) => i !== index))}>
+                          ✕
+                        </button>
+                      )}
+                    </Col>
+                  </Row>
                 </div>
-                <ProgressBar 
-                  now={uploadProgress} 
-                  label={`${Math.round(uploadProgress)}%`}
+              ))}
+            </section>
+
+            {/* Organizers */}
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h5 className="ev-card-title">Organizers</h5>
+                <button type="button" className="ev-btn-add" onClick={addOrganizers}>
+                  + Add organizer
+                </button>
+              </div>
+              {organizers.map((organizer, index) => (
+                <div className="ev-row-card" key={`organizer-${index}`}>
+                  <Row className="g-3 align-items-end">
+                    <Col lg={2} md={6}>
+                      <label className="form-label">Logo</label>
+                      {(organizer.logoPreview || organizer.existingLogo) && (
+                        <div className="mb-2">
+                          <img
+                            src={organizer.logoPreview || organizer.existingLogo}
+                            alt={`organizer-${index}`}
+                            width={60}
+                            height={60}
+                            style={{ objectFit: 'cover', borderRadius: 8 }}
+                            onError={(e) => {
+                              ;(e.target as HTMLImageElement).src = FALLBACK_IMG
+                            }}
+                          />
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        className="form-control form-control-sm"
+                        accept="image/*"
+                        onChange={(e) => handleOrganizerChange(index, 'logo', e.target.files?.[0] || null)}
+                      />
+                    </Col>
+                    <Col lg={3} md={6}>
+                      <label className="form-label">Name</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={organizer.name}
+                        onChange={(e) => handleOrganizerChange(index, 'name', e.target.value)}
+                        placeholder="Enter organizer's name"
+                      />
+                    </Col>
+                    <Col lg={3} md={6}>
+                      <label className="form-label">Email</label>
+                      <input
+                        type="email"
+                        className="form-control"
+                        value={organizer.email}
+                        onChange={(e) => handleOrganizerChange(index, 'email', e.target.value)}
+                        placeholder="Enter email"
+                      />
+                    </Col>
+                    <Col lg={3} md={5}>
+                      <label className="form-label">Phone</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={organizer.phone}
+                        onChange={(e) => handleOrganizerChange(index, 'phone', e.target.value)}
+                        placeholder="Phone number"
+                      />
+                    </Col>
+                    <Col lg={1} md={1}>
+                      {organizers.length > 1 && (
+                        <button
+                          type="button"
+                          className="ev-btn-remove"
+                          aria-label="Remove organizer"
+                          onClick={() => setOrganizers((prev) => prev.filter((_, i) => i !== index))}>
+                          ✕
+                        </button>
+                      )}
+                    </Col>
+                  </Row>
+                </div>
+              ))}
+            </section>
+          </div>
+
+          {/* ================= HOME PAGE ================= */}
+          <div className={panel('home')}>
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <div>
+                  <h5 className="ev-card-title">Home page placement</h5>
+                  <p className="ev-card-sub">Choose where and how this event appears on the home page</p>
+                </div>
+              </div>
+              <Row className="g-3">
+                <Col md={6}>
+                  <label className="form-label">Home page section</label>
+                  <select {...register('homeSection')} className="form-select" disabled={sectionsLoading}>
+                    <option value="">{sectionsLoading ? 'Loading...' : '-- Not featured on home --'}</option>
+                    {sectionDividers.map((s: any) => (
+                      <option key={s._id} value={s._id}>
+                        {labelOf(s)}
+                      </option>
+                    ))}
+                  </select>
+                  <small className="ev-hint">Pick a section to feature this event</small>
+                </Col>
+
+                <Col md={6}>
+                  <label className="form-label">Home page section title</label>
+                  <select {...register('homeSectionTitle')} className="form-select" disabled={sectionTitlesLoading}>
+                    <option value="">{sectionTitlesLoading ? 'Loading...' : '-- No title --'}</option>
+                    {sectionTitles.map((s: any) => (
+                      <option key={s._id} value={s._id}>
+                        {labelOf(s)}
+                      </option>
+                    ))}
+                  </select>
+                </Col>
+
+                <Col md={6}>
+                  <label className="form-label">Section type</label>
+                  <select {...register('sectionType')} className={`form-select ${inv('sectionType')}`}>
+                    <option value="vertical">Vertical</option>
+                    <option value="horizontal">Horizontal</option>
+                  </select>
+                  <small className="ev-hint">How the card looks inside the section</small>
+                </Col>
+
+                <Col md={6}>
+                  <label className="form-label">Order</label>
+                  <input type="number" min={0} {...register('order')} className={`form-control ${inv('order')}`} placeholder="0" />
+                  <small className="ev-hint">Lower number comes first</small>
+                  {errors.order && <small className="ev-error">{errors.order.message}</small>}
+                </Col>
+
+                <Col md={12}>
+                  <div className={`ev-toggle ${watch('homeBanner') ? 'on' : ''}`}>
+                    <div>
+                      <p className="ev-toggle-title">Home banner</p>
+                      <p className="ev-toggle-sub">Show this event in the banner at the top of the home page.</p>
+                    </div>
+                    <div className="form-check form-switch m-0 p-0">
+                      <input type="checkbox" className="form-check-input" id="homeBanner" {...register('homeBanner')} />
+                    </div>
+                  </div>
+                </Col>
+              </Row>
+            </section>
+          </div>
+
+          {/* ===== Sticky footer ===== */}
+          <div className="ev-footer">
+            {isUploading && (
+              <div className="mb-2">
+                <div className="d-flex align-items-center gap-2 mb-1">
+                  <Spinner animation="border" size="sm" variant="primary" />
+                  <span className="text-muted small">{uploadStatus || 'Processing...'}</span>
+                </div>
+                <ProgressBar
+                  now={uploadProgress}
                   variant={uploadProgress === 100 ? 'success' : 'primary'}
                   animated={uploadProgress < 100}
+                  style={{ height: 6 }}
                 />
-              </Col>
-            </Row>
-          )}
-          
-          <Row className="justify-content-end g-2">
-            <Col lg={2}>
-              <Button 
-                type="button" 
-                variant="secondary" 
-                className="w-100"
-                onClick={() => router.push('/events/events-list')}
-                disabled={isUploading}
-              >
+              </div>
+            )}
+            <div className="d-flex flex-wrap justify-content-between gap-2">
+              <Button type="button" className="ev-btn-ghost" onClick={() => router.push('/events/events-list')} disabled={isUploading}>
                 Cancel
               </Button>
-            </Col>
-            <Col lg={2}>
-              <Button type="submit" variant="success" className="w-100" disabled={isUploading}>
-                {isUploading ? (
-                  <>
-                    <Spinner animation="border" size="sm" className="me-2" />
-                    Updating...
-                  </>
-                ) : (
-                  'Update Event'
+              <div className="d-flex gap-2">
+                <Button
+                  type="button"
+                  className="ev-btn-ghost"
+                  onClick={() => setActiveTab(TABS[tabIndex - 1].key)}
+                  disabled={tabIndex === 0 || isUploading}>
+                  Back
+                </Button>
+                {tabIndex < TABS.length - 1 && (
+                  <Button type="button" className="ev-btn-ghost" onClick={() => setActiveTab(TABS[tabIndex + 1].key)} disabled={isUploading}>
+                    Next
+                  </Button>
                 )}
-              </Button>
-            </Col>
-          </Row>
+                <Button type="submit" className="ev-btn-primary" disabled={isUploading}>
+                  {isUploading ? (
+                    <>
+                      <Spinner animation="border" size="sm" className="me-2" />
+                      Updating...
+                    </>
+                  ) : (
+                    'Update event'
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
       </form>
 

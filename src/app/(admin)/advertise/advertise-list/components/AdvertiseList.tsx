@@ -1,56 +1,116 @@
 'use client'
 
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
+import { useDeleteAdvertiseMutation, useGetAdvertiseQuery } from '@/store/advertiseApi'
 import Image from 'next/image'
 import Link from 'next/link'
-import React, { useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Card, CardFooter, CardHeader, CardTitle, Col, Row, Toast, ToastContainer } from 'react-bootstrap'
-import { useDeleteAdvertiseMutation, useGetAdvertiseQuery } from '@/store/advertiseApi'
+
+const ITEMS_PER_PAGE = 5
+
+type ToastState = { show: boolean; message: string; variant: 'success' | 'danger' }
 
 const AdvertiseList = () => {
   const [currentPage, setCurrentPage] = useState(1)
-
-  // ✅ Toast state
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
-  const [showToast, setShowToast] = useState(false)
+  const [toast, setToast] = useState<ToastState>({ show: false, message: '', variant: 'success' })
 
   const { data: advertiseList = [], isLoading, isError } = useGetAdvertiseQuery()
   const [deleteAdvertise] = useDeleteAdvertiseMutation()
 
-  console.log(advertiseList, 'advertiseList')
-  // ✅ Toast trigger
-  const showMessage = (msg: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
-  }
+  const showMessage = (message: string, variant: ToastState['variant']) => setToast({ show: true, message, variant })
 
-  // ✅ Delete handler
+  /* delete */
   const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this Advertise?')) return
     try {
       await deleteAdvertise(id).unwrap()
       showMessage('Advertise deleted successfully!', 'success')
     } catch (error: any) {
-      console.error('Delete failed:', error)
-      showMessage(error?.data?.message || 'Failed to delete Advertise', 'error')
+      showMessage(error?.data?.message || 'Failed to delete Advertise', 'danger')
     }
   }
 
-  // ✅ Pagination
-  const itemsPerPage = 5
-  const totalPages = Math.ceil(advertiseList.length / itemsPerPage) || 1
+  /* pagination (page is clamped so deleting the last item on a page doesn't leave an empty page) */
+  const totalPages = Math.ceil(advertiseList.length / ITEMS_PER_PAGE) || 1
+  const page = Math.min(currentPage, totalPages)
 
   const currentItems = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage
-    return advertiseList.slice(startIndex, startIndex + itemsPerPage)
-  }, [advertiseList, currentPage])
+    const start = (page - 1) * ITEMS_PER_PAGE
+    return advertiseList.slice(start, start + ITEMS_PER_PAGE)
+  }, [advertiseList, page])
 
-  const handlePageChange = (page: number) => {
-    if (page >= 1 && page <= totalPages) {
-      setCurrentPage(page)
+  const handlePageChange = (next: number) => {
+    if (next >= 1 && next <= totalPages) setCurrentPage(next)
+  }
+
+  const renderBody = () => {
+    if (isLoading) {
+      return (
+        <tr>
+          <td colSpan={8} className="text-center py-4">
+            Loading...
+          </td>
+        </tr>
+      )
     }
+    if (isError) {
+      return (
+        <tr>
+          <td colSpan={8} className="text-center text-danger py-4">
+            Failed to load advertise list.
+          </td>
+        </tr>
+      )
+    }
+    if (currentItems.length === 0) {
+      return (
+        <tr>
+          <td colSpan={8} className="text-center">
+            No advertise found
+          </td>
+        </tr>
+      )
+    }
+
+    return currentItems.map((item, i) => (
+      <tr key={item._id}>
+        <td>{(page - 1) * ITEMS_PER_PAGE + i + 1}</td>
+        <td>
+          <div className="rounded bg-light avatar-md d-flex align-items-center justify-content-center">
+            <Image width={50} height={50} src={item.image} alt={item.title || 'advertise'} className="avatar-md" />
+          </div>
+        </td>
+        <td>{item.title || <span className="text-muted">—</span>}</td>
+        <td>{item.subtitle || <span className="text-muted">—</span>}</td>
+        <td>{item.badge ? <span className="badge bg-primary">{item.badge}</span> : <span className="text-muted">—</span>}</td>
+        <td>{item.btntext || <span className="text-muted">—</span>}</td>
+        <td>
+          {item.link ? (
+            <a href={item.link} target="_blank" rel="noopener noreferrer" className="d-inline-block text-truncate" style={{ maxWidth: 180 }}>
+              {item.link}
+            </a>
+          ) : (
+            <span className="text-muted">—</span>
+          )}
+        </td>
+        <td>
+          <span className={`badge badge-soft-${item.status === 'active' ? 'success' : 'danger'}`}>
+            {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+          </span>
+        </td>
+        <td>
+          <div className="d-flex gap-2">
+            <Link href={`/advertise/advertise-edit/${item._id}`} className="btn btn-soft-info btn-sm">
+              <IconifyIcon icon="solar:pen-2-broken" className="align-middle fs-18" />
+            </Link>
+            <button className="btn btn-soft-danger btn-sm" onClick={() => handleDelete(item._id)}>
+              <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    ))
   }
 
   return (
@@ -59,7 +119,7 @@ const AdvertiseList = () => {
         <Col xl={12}>
           <Card>
             <CardHeader className="d-flex justify-content-between align-items-center gap-1">
-              <CardTitle as={'h4'} className="flex-grow-1">
+              <CardTitle as={'h4'} className="grow">
                 All Advertise List
               </CardTitle>
               <Link href="/advertise/advertise-add" className="btn btn-sm btn-success">
@@ -71,84 +131,40 @@ const AdvertiseList = () => {
               <table className="table align-middle mb-0 table-hover table-centered table-bordered">
                 <thead className="bg-light-subtle">
                   <tr>
-                    <th style={{ width: 20 }}>
-                      <div className="form-check">
-                        <input type="checkbox" className="form-check-input" id="customCheck1" />
-                        <label className="form-check-label" htmlFor="customCheck1" />
-                      </div>
-                    </th>
-                    <th>Advertise</th>
+                    <th style={{ width: 60 }}>#</th>
+                    <th>Image</th>
+                    <th>Title</th>
+                    <th>Subtitle</th>
+                    <th>Badge</th>
+                    <th>Button Text</th>
                     <th>Link</th>
                     <th>Status</th>
                     <th>Action</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {currentItems.length > 0 ? (
-                    currentItems.map((items) => (
-                      <tr key={items._id}>
-                        <td>
-                          <div className="form-check">
-                            <input type="checkbox" className="form-check-input" />
-                          </div>
-                        </td>
-                        <td>
-                          <div className="d-flex align-items-center gap-2">
-                            <div className="rounded bg-light avatar-md d-flex align-items-center justify-content-center">
-                              <Image width={50} height={50} src={items.image as string} alt="advertise" className="avatar-md" />
-                            </div>
-                          </div>
-                        </td>
-                        <td>{items.link}</td>
-                        <td>
-                          <span className={`badge badge-soft-${items.status.toLowerCase() === 'active' ? 'success' : 'danger'}`}>
-                            {items.status.charAt(0).toUpperCase() + items.status.slice(1)}
-                          </span>
-                        </td>
-
-                        <td>
-                          <div className="d-flex gap-2">
-                            <Link href={`/advertise/advertise-edit/${items._id}`} className="btn btn-soft-info btn-sm">
-                              <IconifyIcon icon="solar:pen-2-broken" className="align-middle fs-18" />
-                            </Link>
-                            <button className="btn btn-soft-danger btn-sm" onClick={() => handleDelete(items._id)}>
-                              <IconifyIcon icon="solar:trash-bin-minimalistic-2-broken" className="align-middle fs-18" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={5} className="text-center">
-                        No advertise found
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
+                <tbody>{renderBody()}</tbody>
               </table>
             </div>
 
-            {/* ✅ Pagination */}
             <CardFooter className="border-top">
               <nav>
                 <ul className="pagination justify-content-end mb-0">
-                  <li className={`page-item ${currentPage === 1 ? 'disabled' : ''}`}>
-                    <button className="page-link" onClick={() => handlePageChange(currentPage - 1)}>
+                  <li className={`page-item ${page === 1 ? 'disabled' : ''}`}>
+                    <button className="page-link" onClick={() => handlePageChange(page - 1)}>
                       Previous
                     </button>
                   </li>
 
                   {Array.from({ length: totalPages }, (_, index) => (
-                    <li key={index + 1} className={`page-item ${currentPage === index + 1 ? 'active' : ''}`}>
+                    <li key={index + 1} className={`page-item ${page === index + 1 ? 'active' : ''}`}>
                       <button className="page-link" onClick={() => handlePageChange(index + 1)}>
                         {index + 1}
                       </button>
                     </li>
                   ))}
 
-                  <li className={`page-item ${currentPage === totalPages ? 'disabled' : ''}`}>
-                    <button className="page-link" onClick={() => handlePageChange(currentPage + 1)}>
+                  <li className={`page-item ${page === totalPages ? 'disabled' : ''}`}>
+                    <button className="page-link" onClick={() => handlePageChange(page + 1)}>
                       Next
                     </button>
                   </li>
@@ -159,10 +175,9 @@ const AdvertiseList = () => {
         </Col>
       </Row>
 
-      {/* ✅ Toast Notification */}
-      <ToastContainer position="top-end" className="p-3">
-        <Toast onClose={() => setShowToast(false)} show={showToast} delay={3000} autohide bg={toastVariant === 'success' ? 'success' : 'danger'}>
-          <Toast.Body className="text-white">{toastMessage}</Toast.Body>
+      <ToastContainer position="top-end" className="p-3" style={{ position: 'fixed', zIndex: 9999 }}>
+        <Toast onClose={() => setToast((t) => ({ ...t, show: false }))} show={toast.show} delay={3000} autohide bg={toast.variant}>
+          <Toast.Body className="text-white">{toast.message}</Toast.Body>
         </Toast>
       </ToastContainer>
     </>

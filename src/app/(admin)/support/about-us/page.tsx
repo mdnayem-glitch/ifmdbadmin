@@ -1,114 +1,197 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Col, Row } from 'react-bootstrap'
+import { Alert, Button, Card, Col, Form, Row, Spinner } from 'react-bootstrap'
 import PageTItle from '@/components/PageTItle'
-import Link from 'next/link'
-import dynamic from 'next/dynamic'
+import { IAboutUsContent, useGetAboutUsQuery, useUpdateAboutUsMutation } from '@/store/aboutUsApi'
 
-const ReactQuill = dynamic(() => import('react-quill'), { ssr: false })
-import 'react-quill/dist/quill.snow.css'
-import { useGetAboutUsQuery, useUpdateAboutUsMutation } from '@/store/aboutUsApi'
+const LABELS: Record<string, string> = {
+  hero: 'Hero Section',
+  stats: 'Statistics',
+  services: 'What We Do',
+  mission: 'Our Mission',
+  cta: 'Bottom Banner',
+  primaryButton: 'Primary Button',
+  secondaryButton: 'Secondary Button',
+  url: 'Link URL',
+  items: 'Service Cards',
+  values: 'Value Cards',
+}
+
+// Keys must match the icons your public page can render.
+const ICONS = ['film', 'ticket', 'play', 'shield', 'money', 'globe', 'bolt']
+
+const SECTIONS = ['hero', 'stats', 'services', 'mission', 'cta'] as const
+
+const link = () => ({ label: '', url: '' })
+const stat = () => ({ value: '', label: '' })
+const card = () => ({ icon: ICONS[0], title: '', description: '' })
+const list = <T,>(data: T[] | undefined, length: number, create: () => T) => (data?.length ? data : Array.from({ length }, create))
+
+// Fills anything missing from the API response, so every field has a value.
+const toForm = (data: Partial<IAboutUsContent>): IAboutUsContent => ({
+  hero: {
+    badge: '',
+    title: '',
+    highlight: '',
+    description: '',
+    ...data.hero,
+    primaryButton: { ...link(), ...data.hero?.primaryButton },
+    secondaryButton: { ...link(), ...data.hero?.secondaryButton },
+  },
+  stats: list(data.stats, 4, stat),
+  services: {
+    badge: '',
+    title: '',
+    subtitle: '',
+    ...data.services,
+    items: list(data.services?.items, 3, card),
+  },
+  mission: {
+    badge: '',
+    title: '',
+    description: '',
+    note: '',
+    ...data.mission,
+    values: list(data.mission?.values, 4, card),
+  },
+  cta: {
+    title: '',
+    subtitle: '',
+    ...data.cta,
+    button: { ...link(), ...data.cta?.button },
+  },
+})
+
+const toLabel = (key: string) => LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
+
+type FieldProps = {
+  name: string
+  value: unknown
+  onChange: (value: unknown) => void
+}
+
+// Renders inputs for a string, an object or a list, following the data's shape.
+const Field = ({ name, value, onChange }: FieldProps) => {
+  if (typeof value === 'string') {
+    return (
+      <Form.Group className="mb-3">
+        <Form.Label>{toLabel(name)}</Form.Label>
+        {name === 'icon' ? (
+          <Form.Select value={value} onChange={(e) => onChange(e.target.value)}>
+            {ICONS.map((icon) => (
+              <option key={icon} value={icon}>
+                {icon}
+              </option>
+            ))}
+          </Form.Select>
+        ) : (
+          <Form.Control
+            required
+            as={name === 'description' || name === 'subtitle' ? 'textarea' : 'input'}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )}
+      </Form.Group>
+    )
+  }
+
+  if (Array.isArray(value)) {
+    return (
+      <Row>
+        {value.map((item, index) => (
+          <Col md={6} key={index}>
+            <div className="border rounded p-3 mb-3">
+              <h6>
+                {toLabel(name)} {index + 1}
+              </h6>
+              <Fields value={item} onChange={(next) => onChange(value.map((old, i) => (i === index ? next : old)))} />
+            </div>
+          </Col>
+        ))}
+      </Row>
+    )
+  }
+
+  return (
+    <div className="mb-2">
+      <h6 className="fw-bold">{toLabel(name)}</h6>
+      <Fields value={value as object} onChange={onChange} />
+    </div>
+  )
+}
+
+const Fields = ({ value, onChange }: { value: object; onChange: (value: unknown) => void }) => (
+  <>
+    {Object.entries(value).map(([key, child]) => (
+      <Field key={key} name={key} value={child} onChange={(next) => onChange({ ...value, [key]: next })} />
+    ))}
+  </>
+)
 
 const AboutUsPage = () => {
-  const [contentText, setContentText] = useState('')
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
-  const [showToast, setShowToast] = useState(false)
+  const [form, setForm] = useState<IAboutUsContent | null>(null)
+  const [message, setMessage] = useState<{ text: string; variant: 'success' | 'danger' } | null>(null)
 
-  const { data: aboutUs, isLoading, isError } = useGetAboutUsQuery()
+  const { data, isLoading, isError } = useGetAboutUsQuery()
   const [updateAboutUs, { isLoading: isUpdating }] = useUpdateAboutUsMutation()
 
   useEffect(() => {
-    if (aboutUs) {
-      setContentText(aboutUs.content)
-    }
-  }, [aboutUs])
+    if (data) setForm(toForm(data))
+  }, [data])
 
-  const handleChange = (value: string) => {
-    setContentText(value)
-  }
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!form) return
 
-  const showMessage = (msg: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
-  }
-
-  const handleSave = async () => {
     try {
-      await updateAboutUs({ content: contentText }).unwrap()
-      showMessage('About Us updated successfully', 'success')
+      await updateAboutUs(form).unwrap()
+      setMessage({ text: 'About Us updated successfully', variant: 'success' })
     } catch (error) {
       console.error('Error updating About Us:', error)
-      showMessage('Failed to update About Us', 'error')
+      setMessage({ text: 'Failed to update About Us', variant: 'danger' })
     }
-  }
-
-  if (isLoading) {
-    return <div className="text-center py-5">Loading About Us...</div>
   }
 
   if (isError) {
     return <div className="text-center py-5 text-danger">Error loading About Us</div>
   }
 
+  if (isLoading || !form) {
+    return (
+      <div className="text-center py-5">
+        <Spinner animation="border" />
+      </div>
+    )
+  }
+
   return (
     <>
       <PageTItle title="About Us" />
-      <Row>
-        <Col lg={12}>
-          <div className="mb-3">
-            <label htmlFor="description" className="form-label">
-              Description
-            </label>
-            <ReactQuill
-              value={contentText}
-              onChange={handleChange}
-              theme="snow"
-              style={{ minHeight: '300px', height: '300px', marginBottom: '3rem' }}
-              modules={{
-                toolbar: [
-                  [{ header: [1, 2, 3, 4, 5, 6, false] }],
-                  ['bold', 'italic', 'underline', 'strike'],
-                  [{ list: 'ordered' }, { list: 'bullet' }],
-                  [{ indent: '-1' }, { indent: '+1' }],
-                  [{ color: [] }, { background: [] }],
-                  ['link'],
-                  ['clean'],
-                ],
-              }}
-            />
-          </div>
-        </Col>
-      </Row>
-      <div className="p-3 bg-light mb-3 rounded">
-        <Row className="justify-content-end g-2">
-          <Col lg={2}>
-            <button className="btn btn-outline-secondary w-100" onClick={handleSave} disabled={isUpdating}>
-              {isUpdating ? (
-                <span className="d-flex align-items-center justify-content-center">
-                  <span className="spinner-border spinner-border-sm me-2"></span>
-                  Saving...
-                </span>
-              ) : (
-                'Save Changes'
-              )}
-            </button>
-          </Col>
-        </Row>
-      </div>
 
-      {showToast && (
-        <div className="position-fixed top-0 end-0 p-3" style={{ zIndex: 9999, top: 20, right: 20 }}>
-          <div className={`toast show align-items-center text-white bg-${toastVariant === 'error' ? 'danger' : 'success'}`} role="alert">
-            <div className="d-flex">
-              <div className="toast-body">{toastMessage}</div>
-              <button type="button" className="btn-close btn-close-white me-2 m-auto" onClick={() => setShowToast(false)}></button>
-            </div>
-          </div>
+      <Form onSubmit={handleSubmit}>
+        {SECTIONS.map((section) => (
+          <Card key={section} className="mb-3">
+            <Card.Header as="h5">{toLabel(section)}</Card.Header>
+            <Card.Body>
+              <Field name={section} value={form[section]} onChange={(next) => setForm({ ...form, [section]: next })} />
+            </Card.Body>
+          </Card>
+        ))}
+
+        {message && (
+          <Alert variant={message.variant} dismissible onClose={() => setMessage(null)}>
+            {message.text}
+          </Alert>
+        )}
+
+        <div className="p-3 bg-light mb-3 rounded text-end">
+          <Button type="submit" disabled={isUpdating}>
+            {isUpdating ? 'Saving...' : 'Save Changes'}
+          </Button>
         </div>
-      )}
+      </Form>
     </>
   )
 }

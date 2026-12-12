@@ -2,61 +2,148 @@
 
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useGetGeneralSettingsQuery, useUpdateGeneralSettingsMutation } from '@/store/generalSettingsApi'
-import Image from 'next/image'
-import { useEffect, useState } from 'react'
-import { Button, Card, CardBody, CardHeader, CardTitle, Col, Row } from 'react-bootstrap'
+import { useEffect, useMemo, useState } from 'react'
+import { Button, Card, CardBody, CardHeader, CardTitle, Col, Row, Spinner, Toast, ToastContainer } from 'react-bootstrap'
+
+/* ---------- Field config ---------- */
+
+type TextKey =
+  | 'number'
+  | 'email'
+  | 'address'
+  | 'footercopyright'
+  | 'facebook'
+  | 'instagram'
+  | 'linkedin'
+  | 'twitter'
+  | 'youtube'
+  | 'googlePlayUrl'
+  | 'applePlayUrl'
+
+type FileKey = 'logo' | 'favicon' | 'googlePlayImg' | 'applePlayImg'
+
+const TEXT_FIELDS: { name: TextKey; label: string; type: string; lg: number; as?: 'textarea' }[] = [
+  { name: 'number', label: 'Mobile Number', type: 'text', lg: 6 },
+  { name: 'email', label: 'Email Address', type: 'email', lg: 6 },
+  { name: 'address', label: 'Address', type: 'text', lg: 12, as: 'textarea' },
+  { name: 'footercopyright', label: 'Footer Copyright', type: 'text', lg: 12 },
+  { name: 'facebook', label: 'Facebook', type: 'url', lg: 6 },
+  { name: 'instagram', label: 'Instagram', type: 'url', lg: 6 },
+  { name: 'linkedin', label: 'LinkedIn', type: 'url', lg: 6 },
+  { name: 'twitter', label: 'Twitter', type: 'url', lg: 6 },
+  { name: 'youtube', label: 'YouTube', type: 'url', lg: 6 },
+  { name: 'googlePlayUrl', label: 'Google Play URL', type: 'url', lg: 6 },
+  { name: 'applePlayUrl', label: 'Apple App Store URL', type: 'url', lg: 6 },
+]
+
+const FILE_FIELDS: { name: FileKey; label: string; width: number; height: number }[] = [
+  { name: 'logo', label: 'Logo', width: 200, height: 60 },
+  { name: 'favicon', label: 'Favicon', width: 40, height: 40 },
+  { name: 'googlePlayImg', label: 'Google Play Badge', width: 160, height: 48 },
+  { name: 'applePlayImg', label: 'Apple App Store Badge', width: 160, height: 48 },
+]
+
+type TextState = Record<TextKey, string>
+type FileState = Record<FileKey, File | null>
+
+const EMPTY_TEXT: TextState = {
+  number: '',
+  email: '',
+  address: '',
+  footercopyright: '',
+  facebook: '',
+  instagram: '',
+  linkedin: '',
+  twitter: '',
+  youtube: '',
+  googlePlayUrl: '',
+  applePlayUrl: '',
+}
+
+const EMPTY_FILES: FileState = { logo: null, favicon: null, googlePlayImg: null, applePlayImg: null }
+
+type ToastState = { show: boolean; message: string; variant: 'success' | 'danger' }
+
+/* ---------- Image upload field with preview ---------- */
+
+const ImageField = ({
+  label,
+  name,
+  file,
+  currentUrl,
+  width,
+  height,
+  onChange,
+}: {
+  label: string
+  name: FileKey
+  file: File | null
+  currentUrl?: string
+  width: number
+  height: number
+  onChange: (name: FileKey, file: File | null) => void
+}) => {
+  // create the preview URL once per selected file and free it afterwards
+  const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [previewUrl])
+
+  const src = previewUrl || currentUrl || ''
+
+  return (
+    <div className="mb-3">
+      <label className="form-label">{label}</label>
+      <input type="file" accept="image/*" className="form-control" onChange={(e) => onChange(name, e.target.files?.[0] ?? null)} />
+      {src && (
+        <div className="mt-2">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={`${label} preview`} style={{ maxWidth: width, maxHeight: height, objectFit: 'contain', borderRadius: 4 }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ---------- Page ---------- */
 
 const GeneralSettings = () => {
-  const [formData, setFormData] = useState({
-    number: '',
-    email: '',
-    facebook: '',
-    instagram: '',
-    linkedin: '',
-    twitter: '',
-    youtube: '',
-    favicon: null as File | null,
-    logo: null as File | null,
-  })
+  const [text, setText] = useState<TextState>(EMPTY_TEXT)
+  const [files, setFiles] = useState<FileState>(EMPTY_FILES)
+  const [toast, setToast] = useState<ToastState>({ show: false, message: '', variant: 'success' })
 
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success')
-  const [showToast, setShowToast] = useState(false)
-
-  const { data: generalSettings, isLoading, isError } = useGetGeneralSettingsQuery()
-  console.log('generalSettings', generalSettings)
+  const { data: settings, isLoading, isError } = useGetGeneralSettingsQuery()
   const [updateGeneralSettings, { isLoading: isUpdating }] = useUpdateGeneralSettingsMutation()
 
+  // fill the form when settings load / change
   useEffect(() => {
-    if (generalSettings) {
-      setFormData({
-        number: generalSettings.number || '',
-        email: generalSettings.email || '',
-        facebook: generalSettings.facebook || '',
-        instagram: generalSettings.instagram || '',
-        linkedin: generalSettings.linkedin || '',
-        twitter: generalSettings.twitter || '',
-        youtube: generalSettings.youtube || '',
-        favicon: null,
-        logo: null,
-      })
-    }
-  }, [generalSettings])
+    if (!settings) return
+    setText({
+      number: settings.number || '',
+      email: settings.email || '',
+      address: settings.address || '',
+      footercopyright: settings.footercopyright || '',
+      facebook: settings.facebook || '',
+      instagram: settings.instagram || '',
+      linkedin: settings.linkedin || '',
+      twitter: settings.twitter || '',
+      youtube: settings.youtube || '',
+      googlePlayUrl: settings.googlePlayUrl || '',
+      applePlayUrl: settings.applePlayUrl || '',
+    })
+    setFiles(EMPTY_FILES)
+  }, [settings])
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value, files } = e.target
-    if (files) {
-      setFormData((prev) => ({ ...prev, [name]: files[0] }))
-    } else {
-      setFormData((prev) => ({ ...prev, [name]: value }))
-    }
+  const showMessage = (message: string, variant: ToastState['variant']) => setToast({ show: true, message, variant })
+
+  const handleText = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target
+    setText((prev) => ({ ...prev, [name]: value }))
   }
 
-  const showMessage = (msg: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage(msg)
-    setToastVariant(type)
-    setShowToast(true)
-  }
+  const handleFile = (name: FileKey, file: File | null) => setFiles((prev) => ({ ...prev, [name]: file }))
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,34 +151,31 @@ const GeneralSettings = () => {
     try {
       const data = new FormData()
 
-      // Append normal fields
-      data.append('number', formData.number)
-      data.append('email', formData.email)
-      data.append('facebook', formData.facebook)
-      data.append('instagram', formData.instagram)
-      data.append('linkedin', formData.linkedin)
-      data.append('twitter', formData.twitter)
-      data.append('youtube', formData.youtube)
+      // text fields (always sent, so a field can be cleared)
+      TEXT_FIELDS.forEach(({ name }) => data.append(name, text[name].trim()))
 
-      // Append files only if selected
-      if (formData.favicon) {
-        data.append('favicon', formData.favicon)
-      }
-      if (formData.logo) {
-        data.append('logo', formData.logo)
-      }
+      // images only if a new file was selected
+      FILE_FIELDS.forEach(({ name }) => {
+        const file = files[name]
+        if (file) data.append(name, file)
+      })
 
       await updateGeneralSettings(data).unwrap()
-
-      showMessage('General Settings updated successfully', 'success')
-    } catch (error) {
+      showMessage('General settings updated successfully', 'success')
+    } catch (error: any) {
       console.error('Error updating General Settings:', error)
-      showMessage('Failed to update General Settings', 'error')
+      showMessage(error?.data?.message || 'Failed to update general settings', 'danger')
     }
   }
 
-  if (isLoading) return <div>Loading...</div>
-  if (isError) return <div>Error loading General Settings</div>
+  if (isLoading) {
+    return (
+      <div className="text-center py-5">
+        <Spinner animation="border" />
+      </div>
+    )
+  }
+  if (isError) return <div className="alert alert-danger">Error loading General Settings</div>
 
   return (
     <>
@@ -99,7 +183,7 @@ const GeneralSettings = () => {
         <Col lg={12}>
           <Card>
             <CardHeader>
-              <CardTitle as={'h4'} className="d-flex align-items-center gap-1">
+              <CardTitle as="h4" className="d-flex align-items-center gap-1">
                 <IconifyIcon icon="solar:settings-bold-duotone" className="text-primary fs-20" />
                 General Settings
               </CardTitle>
@@ -107,114 +191,32 @@ const GeneralSettings = () => {
             <CardBody>
               <form onSubmit={handleSave}>
                 <Row>
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Mobile Number</label>
-                      <input type="text" name="number" value={formData.number} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
+                  {TEXT_FIELDS.map(({ name, label, type, lg, as }) => (
+                    <Col lg={lg} key={name}>
+                      <div className="mb-3">
+                        <label className="form-label">{label}</label>
+                        {as === 'textarea' ? (
+                          <textarea name={name} rows={3} value={text[name]} onChange={handleText} className="form-control" />
+                        ) : (
+                          <input type={type} name={name} value={text[name]} onChange={handleText} className="form-control" />
+                        )}
+                      </div>
+                    </Col>
+                  ))}
 
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Email Address</label>
-                      <input type="email" name="email" value={formData.email} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Facebook</label>
-                      <input type="url" name="facebook" value={formData.facebook} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Instagram</label>
-                      <input type="url" name="instagram" value={formData.instagram} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">LinkedIn</label>
-                      <input type="url" name="linkedin" value={formData.linkedin} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Twitter</label>
-                      <input type="url" name="twitter" value={formData.twitter} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">YouTube</label>
-                      <input type="url" name="youtube" value={formData.youtube} onChange={handleChange} className="form-control" />
-                    </div>
-                  </Col>
-
-                  {/* Favicon */}
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Favicon</label>
-                      <input type="file" name="favicon" onChange={handleChange} className="form-control" />
-
-                      {(formData.favicon || generalSettings?.favicon) && (
-                        <div className="mt-2">
-                          {formData.favicon ? (
-                            // Local preview when user selects a new file
-                            <Image
-                              src={URL.createObjectURL(formData.favicon)}
-                              alt="Favicon preview"
-                              width={40}
-                              height={40}
-                              style={{ borderRadius: 4 }}
-                            />
-                          ) : (
-                            // Existing favicon from API
-                            <Image src={generalSettings?.favicon ?? ''} alt="Favicon preview" width={40} height={40} style={{ borderRadius: 4 }} />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </Col>
-
-                  {/* Logo */}
-                  {/* Logo */}
-                  <Col lg={6}>
-                    <div className="mb-3">
-                      <label className="form-label">Logo</label>
-                      <input type="file" name="logo" onChange={handleChange} className="form-control" />
-
-                      {(formData.logo || generalSettings?.logo) && (
-                        <div className="mt-2">
-                          {formData.logo ? (
-                            // Local file preview
-                            <Image
-                              src={URL.createObjectURL(formData.logo)}
-                              alt="Logo preview"
-                              width={200}
-                              height={60}
-                              style={{ borderRadius: 4, objectFit: 'contain' }}
-                            />
-                          ) : (
-                            // Existing logo from API
-                            <Image
-                              src={generalSettings?.logo ?? ''}
-                              alt="Logo preview"
-                              width={200}
-                              height={60}
-                              className="img-fluid"
-                              style={{ objectFit: 'contain' }}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </Col>
+                  {FILE_FIELDS.map(({ name, label, width, height }) => (
+                    <Col lg={6} key={name}>
+                      <ImageField
+                        label={label}
+                        name={name}
+                        file={files[name]}
+                        currentUrl={settings?.[name]}
+                        width={width}
+                        height={height}
+                        onChange={handleFile}
+                      />
+                    </Col>
+                  ))}
 
                   <Col lg={12} className="text-end">
                     <Button type="submit" variant="success" disabled={isUpdating}>
@@ -228,17 +230,20 @@ const GeneralSettings = () => {
         </Col>
       </Row>
 
-      {/* Toast Notification */}
-      {showToast && (
-        <div className="position-fixed top-0 end-0 p-3" style={{ zIndex: 9999 }}>
-          <div className={`toast show text-white bg-${toastVariant === 'error' ? 'danger' : 'success'}`}>
-            <div className="d-flex">
-              <div className="toast-body">{toastMessage}</div>
-              <button type="button" className="btn-close btn-close-white me-2 m-auto" onClick={() => setShowToast(false)}></button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Toast */}
+      <ToastContainer position="top-end" className="p-3" style={{ zIndex: 9999, position: 'fixed' }}>
+        <Toast show={toast.show} onClose={() => setToast((t) => ({ ...t, show: false }))} bg={toast.variant} delay={3000} autohide>
+          <Toast.Body className="text-white d-flex justify-content-between align-items-center">
+            <span>{toast.message}</span>
+            <button
+              type="button"
+              className="btn-close btn-close-white ms-3"
+              aria-label="Close"
+              onClick={() => setToast((t) => ({ ...t, show: false }))}
+            />
+          </Toast.Body>
+        </Toast>
+      </ToastContainer>
     </>
   )
 }

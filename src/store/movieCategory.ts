@@ -5,6 +5,7 @@ import { baseQueryWithAuth } from '@/store/baseQueryWithAuth'
 export interface IMovieCategory {
   _id: string
   title: string
+  categoryImg?: string
   status: 'active' | 'inactive' | string
   createdAt: string
   updatedAt: string
@@ -34,17 +35,17 @@ export const movieCategoryApi = createApi({
       providesTags: (result, error, id) => [{ type: 'movieCategory', id }],
     }),
 
-    createMovieCategory: builder.mutation<IMovieCategory, Partial<IMovieCategory>>({
+    createMovieCategory: builder.mutation<IMovieCategory, FormData>({
       query: (data) => ({
         url: '/movies/categories',
         method: 'POST',
-        body: data, // ✅ JSON body
+        body: data, // ✅ FormData (multipart)
       }),
       transformResponse: (response: MovieCategoryResponse) => response.data as IMovieCategory,
       invalidatesTags: ['movieCategory'],
     }),
 
-    updateMovieCategory: builder.mutation<IMovieCategory, { id: string; data: Partial<IMovieCategory> }>({
+    updateMovieCategory: builder.mutation<IMovieCategory, { id: string; data: FormData }>({
       query: ({ id, data }) => ({
         url: `/movies/categories/${id}`,
         method: 'PUT',

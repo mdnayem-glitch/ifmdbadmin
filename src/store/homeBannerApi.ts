@@ -20,12 +20,19 @@ export const BANNER_TYPE_IMAGE_SIZES: Record<BannerType, { web: string; mobile: 
 
 export interface IHomeBanner {
   _id: string
-  title?: string
-  order?: number
-  image: string
+  movieNameImg: string
+  movieName: string
+  MovieBanner: string
+  duration: string
+  releaseYr: string
+  Language: string
+  certidied: string
+  shortDesc: string
+  tags: string
   bannerType: BannerType
   platform: BannerPlatform
   isActive: boolean
+  order: number
   createdAt: string
   updatedAt: string
 }
